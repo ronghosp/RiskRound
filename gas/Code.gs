@@ -23,7 +23,7 @@
  *  viewer    ผู้บริหาร/กกบ. — ดูภาพรวม (ไม่เห็น HN และชื่อผู้รายงาน)
  */
 
-const VERSION = 'v1.1.4';
+const VERSION = 'v1.2.0';
 const TZ = 'Asia/Bangkok';
 const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
@@ -90,6 +90,11 @@ function handle_(req) {
       case 'incRca': need_(u, ['admin', 'rm']); return ok_(incSet_(u, req.id, 'rca', req.value));
       case 'incHrms': need_(u, ['admin', 'rm']); return ok_(incSet_(u, req.id, 'hrms', req.value));
       case 'incReopen': need_(u, ['admin', 'rm']); return ok_(incReopen_(u, req.id));
+      // Admin
+      case 'adminFinding': need_(u, ['admin']); return ok_(adminFinding_(u, req.id, req.f || {}));
+      case 'adminIncident': need_(u, ['admin']); return ok_(adminIncident_(u, req.id, req.f || {}));
+      case 'users': need_(u, ['admin']); return ok_(listUsers_());
+      case 'saveUser': need_(u, ['admin']); return ok_(saveUser_(u, req.f || {}));
     }
     throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -518,6 +523,98 @@ function incReopen_(u, id) {
   writeRow_(o, row);
   log_(id, u, 'reopen', 'เปิดเรื่องใหม่');
   return incClient_(u, o);
+}
+
+/* ================= Admin: แก้ไขทุกรายการ + จัดการผู้ใช้ ================= */
+const ROLES = ['admin', 'inspector', 'rm', 'unit', 'owner', 'viewer'];
+const STS = ['open', 'doing', 'verify', 'closed'];
+const changed_ = (a, b, keys) => keys.filter(k => String(a[k] == null ? '' : a[k]) !== String(b[k] == null ? '' : b[k])).join(', ');
+const inList_ = (arr, v, old) => arr.indexOf(v) >= 0 || v === old;
+
+function adminFinding_(u, id, f) {
+  if (tblOf_(id) !== TBL.F) throw new Error('รหัสรายการไม่ถูกต้อง');
+  const { row, o } = getRaw_(id), before = Object.assign({}, o);
+  const L = Math.round(Number(f.L)), S = Math.round(Number(f.S));
+  if (!(L >= 1 && L <= 5 && S >= 1 && S <= 5)) throw new Error('คะแนน L/S ต้องอยู่ระหว่าง 1–5');
+  if (!isDate_(f.date) || f.date > today_()) throw new Error('วันที่พบไม่ถูกต้อง');
+  const desc = clip_(f.desc, 2000);
+  if (!desc) throw new Error('กรุณาระบุสิ่งที่พบ');
+  const ls = lists_();
+  if (!inList_(ls.depts, f.dept, o.dept)) throw new Error('หน่วยงานไม่อยู่ในรายชื่อ');
+  if (!inList_(ls.cats, f.cat, o.cat)) throw new Error('หมวดไม่อยู่ในรายชื่อ');
+  if (!inList_(ls.owners, f.owner, o.owner)) throw new Error('ผู้รับผิดชอบไม่อยู่ในรายชื่อ');
+  const life = !!f.life, lv = levelOf_(L, S, life), st = STS.indexOf(f.status) >= 0 ? f.status : o.status;
+  Object.assign(o, {
+    date: f.date, dept: f.dept, team: clip_(f.team, 100), cat: f.cat, desc, loc: clip_(f.loc, 200),
+    L, S, score: L * S, life: life ? 'TRUE' : 'FALSE', level: lv.k, levelName: lv.n, owner: f.owner,
+    cost: Math.min(Number(String(f.cost || '').replace(/[^\d.]/g, '')) || 0, 1e9), status: st,
+    due: isDate_(f.due) ? f.due : addDays_(f.date, lv.days), action: clip_(f.action, 1000), verify: clip_(f.verify, 2000),
+    closedDate: st === 'closed' ? (isDate_(f.closedDate) ? f.closedDate : (o.closedDate || today_())) : '', updatedAt: now_()
+  });
+  writeRow_(o, row);
+  log_(id, u, 'admin-edit', 'admin แก้ไข: ' + (changed_(before, o, ['date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'life', 'owner', 'cost', 'status', 'due', 'closedDate', 'action', 'verify']) || 'ไม่มีการเปลี่ยนแปลง'));
+  return toClient_(o);
+}
+
+function adminIncident_(u, id, f) {
+  if (tblOf_(id) !== TBL.I) throw new Error('รหัสรายการไม่ถูกต้อง');
+  const { row, o } = getRaw_(id), before = Object.assign({}, o);
+  const grp = String(f.grp || '');
+  if (P3.indexOf(grp) < 0) throw new Error('กลุ่ม 3P ไม่ถูกต้อง');
+  const sev = String(f.sev || '').toUpperCase();
+  if (!sevOk_(grp, sev)) throw new Error(grp === 'Patient' ? 'ระดับต้องเป็น A–I' : 'ระดับต้องเป็น 1–5');
+  const type = clip_(f.type, 150);
+  if (!(rows_(SH.T).some(r => r.group === grp && (r.code + ': ' + r.title) === type) || (type === o.type && grp === o.grp))) throw new Error('เป้าหมายความปลอดภัยไม่อยู่ในรายการ');
+  if (!isDate_(f.eventDate) || f.eventDate > today_()) throw new Error('วันที่เกิดเหตุไม่ถูกต้อง');
+  if (!inList_(lists_().depts, f.unit, o.unit)) throw new Error('หน่วยงานไม่อยู่ในรายชื่อ');
+  const title = clip_(f.title, 120), desc = clip_(f.desc, 3000);
+  if (!title || !desc) throw new Error('กรุณาระบุชื่อเหตุการณ์และรายละเอียด');
+  const sentinel = !!f.sentinel, lv = clinLevel_(sev, sentinel), st = STS.indexOf(f.status) >= 0 ? f.status : o.status;
+  const anon = truthy_(o.anon) || !!f.anon;
+  Object.assign(o, {
+    eventDate: f.eventDate, eventTime: /^\d{2}:\d{2}$/.test(f.eventTime || '') ? f.eventTime : '', unit: f.unit, grp, type, title, desc,
+    hn: grp === 'Patient' ? String(f.hn || '').replace(/[^\w-]/g, '').slice(0, 20) : '', sev, sentinel: sentinel ? 'TRUE' : 'FALSE',
+    level: lv.k, levelName: lv.n, immediate: clip_(f.immediate, 1000), status: st,
+    due: isDate_(f.due) ? f.due : addDays_(String(o.createdAt).slice(0, 10), CLIN_DAYS[lv.k]),
+    closedDate: st === 'closed' ? (isDate_(f.closedDate) ? f.closedDate : (o.closedDate || today_())) : '',
+    summary: clip_(f.summary, 2000), rca: ['', 'need', 'done'].indexOf(f.rca) >= 0 ? f.rca : o.rca,
+    hrms: f.hrms === '' ? '' : (isDate_(f.hrms) ? f.hrms : o.hrms),
+    anon: anon ? 'TRUE' : 'FALSE', reporter: anon ? '' : o.reporter, reporterEmail: anon ? '' : o.reporterEmail, updatedAt: now_()
+  });
+  writeRow_(o, row);
+  log_(id, u, 'admin-edit', 'admin แก้ไข: ' + (changed_(before, o, ['eventDate', 'eventTime', 'unit', 'grp', 'type', 'title', 'desc', 'hn', 'sev', 'sentinel', 'immediate', 'status', 'due', 'closedDate', 'summary', 'rca', 'hrms', 'anon']) || 'ไม่มีการเปลี่ยนแปลง'));
+  if (lv.k === 4 && Number(before.level) !== 4) notify_('🔴 ปรับเป็นความเสี่ยง ' + grp + ' ระดับ ' + sev + ' ' + id + '\nหน่วยงาน: ' + o.unit + '\nเป้าหมาย: ' + type);
+  return incClient_(u, o);
+}
+
+function listUsers_() {
+  return rows_(SH.U).map(r => ({
+    email: String(r.email).trim().toLowerCase(), name: r.name,
+    roles: String(r.role || '').toLowerCase().split(/[,\s]+/).filter(Boolean), unit: r.unit,
+    active: r.active === '' || truthy_(r.active)
+  }));
+}
+function saveUser_(u, f) {
+  const email = clip_(f.email, 120).toLowerCase(), orig = clip_(f.orig, 120).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+  const roles = (Array.isArray(f.roles) ? f.roles : []).map(String).filter((r, i, a) => ROLES.indexOf(r) >= 0 && a.indexOf(r) === i);
+  if (!roles.length) throw new Error('กรุณาเลือกสิทธิ์อย่างน้อย 1 อย่าง');
+  const unit = clip_(f.unit, 100);
+  if ((roles.indexOf('unit') >= 0 || roles.indexOf('owner') >= 0) && !unit) throw new Error('สิทธิ์ unit/owner ต้องระบุหน่วยงาน');
+  const active = f.active !== false;
+  if ((orig || email) === u.email && (!active || roles.indexOf('admin') < 0)) throw new Error('ไม่สามารถลดสิทธิ์ admin หรือปิดบัญชีของตัวเองได้');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const s = sh_(SH.U), v = s.getDataRange().getDisplayValues();
+    const rowOf = e => { for (let i = 1; i < v.length; i++) if (String(v[i][0]).trim().toLowerCase() === e) return i + 1; return 0; };
+    const row = orig ? rowOf(orig) : 0;
+    if (orig && !row) throw new Error('ไม่พบผู้ใช้เดิม');
+    if ((!orig || email !== orig) && rowOf(email)) throw new Error('อีเมลนี้มีอยู่ในระบบแล้ว');
+    const vals = [email, clip_(f.name, 100) || email, roles.join(','), unit, active ? 'TRUE' : 'FALSE'].map(cell_);
+    if (row) s.getRange(row, 1, 1, 5).setValues([vals]); else s.appendRow(vals);
+    log_('USERS', u, 'user', (row ? 'แก้ไข' : 'เพิ่ม') + 'ผู้ใช้ ' + email + ' · ' + roles.join(',') + (unit ? ' · ' + unit : '') + (active ? '' : ' · ปิดใช้งาน'));
+  } finally { lock.releaseLock(); }
+  return listUsers_();
 }
 
 /* ---------------- Actions log ---------------- */

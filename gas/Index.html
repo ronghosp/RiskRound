@@ -180,6 +180,7 @@ h2.sec{break-before:auto}
 <a href="#round" data-v="round"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v3h6V3M9 12l2 2 4-4"/></svg>บันทึก ENV round</a>
 <a href="#issues" data-v="issues"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h7"/><circle cx="19" cy="17" r="3"/></svg>คิวติดตาม</a>
 <a href="#report" data-v="report"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 17v-3M12 17v-6M15 17v-4"/></svg>รายงาน กกบ.</a>
+<a href="#users" data-v="users" hidden><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 010 5.8M18 14.5c2 .7 3 2.6 3 5.5"/></svg>ผู้ใช้งาน</a>
 <a href="#setup" data-v="setup"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>เกณฑ์ &amp; อ้างอิง</a>
 </nav>
 <div class="ver" id="ver"></div>
@@ -192,7 +193,7 @@ h2.sec{break-before:auto}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.1.4';
+const VER='v1.2.0';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -279,6 +280,7 @@ function boot(){
   DK=canRisk()?'all':'env';REP=TODAY.slice(0,7);
   document.querySelector('#nav [data-v=round]').hidden=!isInsp();
   document.querySelector('#nav [data-v=risk]').hidden=!canReport();
+  document.querySelector('#nav [data-v=users]').hidden=!has('admin');UL=null;UF=null;
   $('#who').innerHTML=`<b>${esc(S.user.name)}</b><br>${S.user.roles.map(r=>esc(ROLE[r]||r)).join(', ')}${S.user.unit?' · '+esc(S.user.unit):''}<br><button id="logout">ออกจากระบบ</button>`;
   if(!location.hash&&has('unit')&&!has('admin','rm','inspector'))location.hash='risk';else route();
  },err);
@@ -545,6 +547,82 @@ function vSetup(){
  <div class="card" style="margin-top:16px"><h2>สิทธิ์ผู้ใช้</h2>${tbl([['role'],['ความหมาย']],Object.entries(ROLE).map(([k,v])=>`<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join(''))}<p class="note">viewer เห็นภาพรวมรายงานความเสี่ยงแต่ไม่เห็น HN และชื่อผู้รายงาน · unit เห็นเฉพาะรายงานของหน่วยงานตน</p><button class="btn" id="reload">โหลดข้อมูลใหม่</button> <span class="note">${VER}</span></div>`;
 }
 
+/* ---------- Admin: ผู้ใช้งาน ---------- */
+let UL=null,UF=null,UQ='';
+const ROLE_DESC={admin:'ทำได้ทุกอย่าง แก้ไขทุกรายการ จัดการผู้ใช้',inspector:'ทีม ENV บันทึก/ประเมิน/ปิดเรื่อง ENV',rm:'ทีม RM เห็นรายงาน 3P ทุกหน่วย ปรับระดับ RCA HRMS ปิดเรื่อง',unit:'กรรมการความเสี่ยงหน่วยงาน รายงาน/ติดตามเฉพาะหน่วยตน',owner:'ผู้รับผิดชอบแก้ไข ENV ของหน่วย/งานตน',viewer:'ผู้บริหาร/กกบ. ดูภาพรวม (ไม่เห็น HN/ผู้รายงาน)'};
+const blankUF=()=>({orig:'',email:'',name:'',roles:[],unit:'',active:true});
+function vUsers(){
+ if(!has('admin'))return `<h1>ผู้ใช้งาน</h1><div class="card empty">เฉพาะผู้ดูแลระบบ</div>`;
+ if(!UL){api('users').then(r=>{UL=r;if(location.hash==='#users')route()},err);return `<h1>ผู้ใช้งาน</h1><div class="card empty">กำลังโหลด…</div>`}
+ if(!UF)UF=blankUF();
+ const units=[...new Set([...S.lists.depts,...S.lists.owners])];
+ const q=UQ.toLowerCase(),rows=UL.filter(x=>!q||[x.email,x.name,x.unit,x.roles.join(' ')].join(' ').toLowerCase().includes(q));
+ const needUnit=UF.roles.includes('unit')||UF.roles.includes('owner');
+ return `<h1>ผู้ใช้งาน ${UL.filter(x=>x.active).length} คน</h1><p class="sub">เพิ่ม/แก้ไขเจ้าหน้าที่และสิทธิ์ · ปิดใช้งานแล้วจะเข้าระบบไม่ได้ทันที</p>
+ <div class="grid g2"><div class="card" id="ucard"><h2>${UF.orig?'แก้ไข '+esc(UF.orig):'เพิ่มเจ้าหน้าที่'}</h2>
+ <label for="u_email">อีเมล (Gmail ที่ใช้รับ OTP) *</label><input id="u_email" data-u="email" type="email" value="${esc(UF.email)}" placeholder="name@gmail.com">
+ <label for="u_name">ชื่อ-สกุล</label><input id="u_name" data-u="name" value="${esc(UF.name)}">
+ <label>สิทธิ์ (เลือกได้หลายอย่าง) *</label>${Object.keys(ROLE).map(r=>`<label style="display:flex;gap:10px;align-items:flex-start;color:var(--ink);margin:6px 0"><input type="checkbox" data-ur="${r}" ${UF.roles.includes(r)?'checked':''} style="width:22px;min-height:22px;margin-top:2px"><span><b>${r}</b> — ${ROLE[r]}<br><span class="note">${ROLE_DESC[r]}</span></span></label>`).join('')}
+ <label for="u_unit">หน่วยงาน/งาน ${needUnit?'* (จำเป็นสำหรับ unit/owner)':''}</label><input id="u_unit" data-u="unit" list="unitlist" value="${esc(UF.unit)}" placeholder="เลือกหรือพิมพ์"><datalist id="unitlist">${units.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+ <p class="hint">unit ต้องตรงกับชื่อหน่วยงานในรายชื่อ · owner ต้องตรงกับชื่อผู้รับผิดชอบ ENV (เช่น งานซ่อมบำรุง) หรือชื่อหน่วยงาน</p>
+ <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="u_active" ${UF.active?'checked':''} style="width:22px;min-height:22px"> เปิดใช้งาน</label>
+ <div class="acts"><button class="btn p" id="usave">${UF.orig?'บันทึกการแก้ไข':'เพิ่มผู้ใช้'}</button><button class="btn" id="ureset">${UF.orig?'ยกเลิก':'ล้างฟอร์ม'}</button></div></div>
+ <div class="card"><h2>จำนวนตามสิทธิ์</h2>${tbl([['สิทธิ์'],['คน',1]],Object.keys(ROLE).map(r=>`<tr><td><b>${r}</b> ${ROLE[r]}</td><td class="r">${UL.filter(x=>x.active&&x.roles.includes(r)).length}</td></tr>`).join(''))}</div></div>
+ <div class="card" style="margin-top:16px"><div class="flt noprint" style="grid-template-columns:1fr;margin-bottom:6px"><input id="uq" placeholder="ค้นหาชื่อ อีเมล หน่วยงาน สิทธิ์" value="${esc(UQ)}"></div>
+ ${tbl([['ชื่อ / อีเมล'],['สิทธิ์'],['หน่วยงาน'],['สถานะ'],['']],rows.map(x=>`<tr><td><b>${esc(x.name)}</b><br><span class="note">${esc(x.email)}</span></td><td>${x.roles.map(r=>`<span class="chip">${esc(r)}</span>`).join(' ')}</td><td>${esc(x.unit)}</td><td>${x.active?'<span class="chip ok">ใช้งาน</span>':'<span class="chip">ปิด</span>'}</td><td><button class="btn" data-ue="${esc(x.email)}">แก้ไข</button></td></tr>`).join(''),'stack')}</div>`;
+}
+
+/* ---------- Admin: แก้ไขรายการ ---------- */
+const selOpt=(arr,v)=>opt(arr.includes(v)||!v?arr:[v,...arr],v);
+const stOpt=(map,v)=>Object.keys(map).map(k=>`<option value="${k}"${k===v?' selected':''}>${map[k]}</option>`).join('');
+const numOpt=(v,d)=>[1,2,3,4,5].map(n=>`<option value="${n}"${n===v?' selected':''}>${n} ${d[n]}</option>`).join('');
+const sevOpt=(g,v)=>(g==='Patient'?'ABCDEFGHI':'12345').split('').map(s=>`<option value="${s}"${s===v?' selected':''}>${s} — ${sevDef(g,s)}</option>`).join('');
+const goalOpt=(g,v)=>{const a=S.ctypes.filter(t=>t[0]===g).map(t=>t[1]);return selOpt(a,v)};
+const fld=(id,lab,inner)=>`<div><label for="${id}">${lab}</label>${inner}</div>`;
+const inp=(id,v,t)=>`<input id="${id}" type="${t||'text'}" value="${esc(v||'')}">`;
+const ta=(id,v)=>`<textarea id="${id}">${esc(v||'')}</textarea>`;
+const chk=(id,on,lab)=>`<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="${id}" ${on?'checked':''} style="width:22px;min-height:22px"> ${lab}</label>`;
+function editEnv(f){
+ $('#dlg').innerHTML=`<div style="display:flex;justify-content:space-between;gap:10px"><h2 style="margin:0">แก้ไข ${esc(f.id)} (admin)</h2><button class="btn" id="ecancel" aria-label="ยกเลิก">✕</button></div>
+ <div class="f2">${fld('e_date','วันที่พบ',inp('e_date',f.date,'date'))}${fld('e_dept','หน่วยงาน',`<select id="e_dept">${selOpt(S.lists.depts,f.dept)}</select>`)}</div>
+ <div class="f2">${fld('e_cat','หมวด',`<select id="e_cat">${selOpt(S.lists.cats,f.cat)}</select>`)}${fld('e_team','ทีมผู้ตรวจ',inp('e_team',f.team))}</div>
+ ${fld('e_desc','สิ่งที่พบ',ta('e_desc',f.desc))}${fld('e_loc','จุด/ตำแหน่ง',inp('e_loc',f.loc))}
+ <div class="f2">${fld('e_L','โอกาสเกิด (L)',`<select id="e_L">${numOpt(f.L,Ld)}</select>`)}${fld('e_S','ความรุนแรง (S)',`<select id="e_S">${numOpt(f.S,Sd)}</select>`)}</div>
+ ${chk('e_life',f.life,'อันตรายต่อชีวิตทันที')}<p class="hint" id="e_lv"></p>
+ <div class="f2">${fld('e_owner','ผู้รับผิดชอบ',`<select id="e_owner">${selOpt(S.lists.owners,f.owner)}</select>`)}${fld('e_cost','งบ (บาท)',inp('e_cost',f.cost||'','number'))}</div>
+ <div class="f2">${fld('e_status','สถานะ',`<select id="e_status">${stOpt(ST,f.status)}</select>`)}${fld('e_due','กำหนดเสร็จ',inp('e_due',f.due,'date'))}</div>
+ ${fld('e_closed','วันที่ปิด (ถ้าปิดแล้ว)',inp('e_closed',f.closed,'date'))}
+ ${fld('e_action','การแก้ไขเบื้องต้น',inp('e_action',f.action))}${fld('e_verify','ผลตรวจยืนยัน',ta('e_verify',f.verify))}
+ <div class="acts"><button class="btn p" id="esave">บันทึกการแก้ไข</button><button class="btn" id="ecancel2">ยกเลิก</button></div><p class="note">ทุกการแก้ไขถูกบันทึกในประวัติของรายการ</p>`;
+ $('#dlg').dataset.mode='edit';envLv(false);
+}
+function envLv(setDue){const L=+$('#e_L').value,Sv=+$('#e_S').value,life=$('#e_life').checked,l=life?LV[0]:lvS(L*Sv);$('#e_lv').textContent=`คะแนน ${L*Sv} → ความเสี่ยง${l.n} · ${l.sla}`;if(setDue&&$('#e_date').value)$('#e_due').value=iso(addD(P($('#e_date').value),l.days))}
+function editInc(x){
+ $('#dlg').innerHTML=`<div style="display:flex;justify-content:space-between;gap:10px"><h2 style="margin:0">แก้ไข ${esc(x.id)} (admin)</h2><button class="btn" id="ecancel" aria-label="ยกเลิก">✕</button></div>
+ <div class="f2">${fld('e_edate','วันที่เกิดเหตุ',inp('e_edate',x.eventDate,'date'))}${fld('e_etime','เวลา',inp('e_etime',x.eventTime,'time'))}</div>
+ <div class="f2">${fld('e_unit','หน่วยงานที่เกิดเหตุ',`<select id="e_unit">${selOpt(S.lists.depts,x.unit)}</select>`)}${fld('e_grp','กลุ่ม 3P',`<select id="e_grp">${Object.keys(P3).map(g=>`<option${g===x.grp?' selected':''}>${g}</option>`).join('')}</select>`)}</div>
+ ${fld('e_type','เป้าหมายความปลอดภัย',`<select id="e_type">${goalOpt(x.grp,x.type)}</select>`)}
+ ${fld('e_title','ชื่อเหตุการณ์',inp('e_title',x.title))}${fld('e_desc','รายละเอียด',ta('e_desc',x.desc))}
+ <div id="e_hnw">${fld('e_hn','HN',inp('e_hn',x.hn))}</div>
+ <div class="f2">${fld('e_sev','ระดับความรุนแรง',`<select id="e_sev">${sevOpt(x.grp,x.sev)}</select>`)}<div style="padding-top:30px">${chk('e_sen',x.sentinel,'Sentinel event')}</div></div>
+ <p class="hint" id="e_lv"></p>
+ ${fld('e_imm','การจัดการเบื้องต้น',ta('e_imm',x.immediate))}
+ <div class="f2">${fld('e_status','สถานะ',`<select id="e_status">${stOpt(STC,x.status)}</select>`)}${fld('e_due','กำหนดทบทวน',inp('e_due',x.due,'date'))}</div>
+ <div class="f2">${fld('e_rca','RCA',`<select id="e_rca">${[['','ไม่ต้องทำ'],['need','ต้องทำ (ค้าง)'],['done','ทำแล้ว']].map(o=>`<option value="${o[0]}"${(x.rca||'')===o[0]?' selected':''}>${o[1]}</option>`).join('')}</select>`)}${fld('e_hrms','วันที่ส่ง HRMS (ว่าง = ยังไม่ส่ง)',inp('e_hrms',x.hrms,'date'))}</div>
+ ${fld('e_closed','วันที่ปิด (ถ้าปิดแล้ว)',inp('e_closed',x.closed,'date'))}
+ ${fld('e_sum','สรุปผลทบทวน/มาตรการ',ta('e_sum',x.summary))}
+ ${x.anon?'<p class="note">รายงานนี้ไม่ระบุตัวผู้รายงาน</p>':chk('e_anon',false,'เปลี่ยนเป็นไม่ระบุตัวผู้รายงาน (ลบชื่อผู้รายงานถาวร)')}
+ <div class="acts"><button class="btn p" id="esave">บันทึกการแก้ไข</button><button class="btn" id="ecancel2">ยกเลิก</button></div><p class="note">ทุกการแก้ไขถูกบันทึกในประวัติของรายการ</p>`;
+ $('#dlg').dataset.mode='edit';incLv(x,false);
+}
+function incLv(x,setDue){const g=$('#e_grp').value,sv=$('#e_sev').value,sen=$('#e_sen').checked,k=sen?4:(SEVK[sv]||1);$('#e_hnw').hidden=g!=='Patient';$('#e_lv').textContent=`ระดับ ${sv}${sen?' + Sentinel':''} → ความเสี่ยง${LVK[k].n} · ${CLIN_SLA[k]}`;if(setDue)$('#e_due').value=iso(addD(P(String(x.createdAt||x.date).slice(0,10)),CLIN_DAYS[k]))}
+function saveEdit(x,b){
+ const v=id=>($('#'+id)||{}).value;const c=id=>!!($('#'+id)||{}).checked;
+ const req=x.kind==='inc'?{action:'adminIncident',f:{eventDate:v('e_edate'),eventTime:v('e_etime'),unit:v('e_unit'),grp:v('e_grp'),type:v('e_type'),title:v('e_title'),desc:v('e_desc'),hn:v('e_hn'),sev:v('e_sev'),sentinel:c('e_sen'),immediate:v('e_imm'),status:v('e_status'),due:v('e_due'),rca:v('e_rca'),hrms:v('e_hrms'),closedDate:v('e_closed'),summary:v('e_sum'),anon:c('e_anon')}}
+  :{action:'adminFinding',f:{date:v('e_date'),dept:v('e_dept'),cat:v('e_cat'),team:v('e_team'),desc:v('e_desc'),loc:v('e_loc'),L:+v('e_L'),S:+v('e_S'),life:c('e_life'),owner:v('e_owner'),cost:v('e_cost'),status:v('e_status'),due:v('e_due'),closedDate:v('e_closed'),action:v('e_action'),verify:v('e_verify')}};
+ lock(b,true);api(req.action,{id:x.id,f:req.f}).then(r=>{$('#dlg').dataset.mode='';after(x.id,'แก้ไขแล้ว')(r)},e=>{lock(b,false);err(e)});
+}
+
 /* ---------- Detail dialog ---------- */
 let DPH='';
 function openDlg(id){
@@ -566,7 +644,7 @@ function openDlg(id){
  <div class="f2">${p1?`<div><span class="note">ก่อนแก้</span><img class="ph" src="${p1}" alt="รูปก่อนแก้" loading="lazy"></div>`:''}${p2?`<div><span class="note">หลังแก้</span><img class="ph" src="${p2}" alt="รูปหลังแก้" loading="lazy"></div>`:''}</div>
  <div class="f2"><div><label>โอกาสเกิด</label>${sel('L',Ld)}</div><div><label>ความรุนแรง</label>${sel('S',Sd)}</div></div>
  ${f.verify?`<p><b>ผลตรวจยืนยัน</b> ${esc(f.verify)}</p>`:''}
- <div class="tl" id="dtl"><p class="note">กำลังโหลดประวัติ…</p></div>${acts}`);
+ <div class="tl" id="dtl"><p class="note">กำลังโหลดประวัติ…</p></div>${acts}${has('admin')?'<div class="acts"><button class="btn" id="dedit">แก้ไขรายการ (admin)</button></div>':''}`);
 }
 function openInc(x){
  const l=lvOf(x),w=canWork(x),rm=isRm();
@@ -586,10 +664,10 @@ function openInc(x){
  <p><b>ความเสี่ยง${l.n}</b> (ระดับ ${esc(x.sev)} — ${esc(sevDef(x.grp,x.sev))}${x.sentinel?' · Sentinel':''}) · กำหนดทบทวน ${fmt(x.due)} · ${dueTxt(x)}<br>สถานะ: ${stl(x)} · RCA: ${x.rca==='need'?'<b class="od">ต้องทำ</b>':x.rca==='done'?'ทำแล้ว':'-'} · HRMS: ${x.hrms?'ส่งแล้ว':'ยัง'}${x.rep?' · <span class="chip rep">เกิดซ้ำใน 90 วัน</span>':''}</p>
  <p>${esc(x.desc)}</p>${x.hn?`<p class="note">HN ${esc(x.hn)}</p>`:''}${x.immediate?`<p class="note">จัดการเบื้องต้น: ${esc(x.immediate)}</p>`:''}
  ${x.summary?`<p><b>สรุปผลทบทวน</b> ${esc(x.summary)}</p>`:''}${ctl}
- <div class="tl" id="dtl"><p class="note">กำลังโหลดประวัติ…</p></div>${acts}`);
+ <div class="tl" id="dtl"><p class="note">กำลังโหลดประวัติ…</p></div>${acts}${has('admin')?'<div class="acts"><button class="btn" id="dedit">แก้ไขรายการ (admin)</button></div>':''}`);
 }
 function showDlg(id,html){
- $('#dlg').innerHTML=html;$('#dw').hidden=false;$('#dlg').dataset.id=id;
+ $('#dlg').innerHTML=html;$('#dw').hidden=false;$('#dlg').dataset.id=id;$('#dlg').dataset.mode='';
  api('actions',{id}).then(a=>{if($('#dlg').dataset.id!==id||!$('#dtl'))return;$('#dtl').innerHTML=a.map(n=>`<p><b>${fmt(n.ts)} ${esc(String(n.ts).slice(11,16))}</b> ${esc(n.by)} — ${esc(n.text)}</p>`).join('')||'<p class="note">ยังไม่มีประวัติ</p>'},()=>{if($('#dtl'))$('#dtl').innerHTML='<p class="note">โหลดประวัติไม่ได้</p>'});
 }
 function closeDlg(){$('#dw').hidden=true;route()}
@@ -598,7 +676,10 @@ const after=(id,msg)=>r=>{upsert(r.kind?r:(r.eventDate!==undefined?normI(r):norm
 $('#dw').addEventListener('click',e=>{
  const id=$('#dlg').dataset.id,b=e.target.closest('button');
  if(e.target.id==='dw'||e.target.id==='dx')return closeDlg();
- if(!b||!id)return;const x=find(id);if(!x)return;const inc=x.kind==='inc';const t=($('#dn')?.value||'').trim();
+ if(!b||!id)return;const x=find(id);if(!x)return;const inc=x.kind==='inc';
+ if(b.id==='dedit'&&has('admin'))return inc?editInc(x):editEnv(x);
+ if(b.id==='ecancel'||b.id==='ecancel2')return openDlg(id);
+ if(b.id==='esave')return saveEdit(x,b);const t=($('#dn')?.value||'').trim();
  const fail=e2=>{lock(b,false);err(e2)};
  if(b.id==='dnote'){if(!t)return toast('พิมพ์ข้อความก่อน');lock(b,true);api(inc?'incNote':'note',{id,note:t}).then(after(id,'บันทึกแล้ว'),fail)}
  if(b.id==='dnext'){if(x.status==='verify'&&!t)return toast(inc?'สรุปผลทบทวนก่อนปิดเรื่อง':'ใส่ผลตรวจยืนยันก่อนปิดเรื่อง');lock(b,true);api(inc?'incAdvance':'advance',inc?{id,note:t}:{id,note:t,photo:DPH}).then(r=>after(id,'อัปเดตเป็น “'+(inc?STC:ST)[r.status]+'”')(r),fail)}
@@ -607,6 +688,7 @@ $('#dw').addEventListener('click',e=>{
 });
 $('#dw').addEventListener('change',e=>{
  const id=$('#dlg').dataset.id,x=find(id);if(!x)return;
+ if($('#dlg').dataset.mode==='edit'){const t=e.target.id;if(x.kind==='inc'){if(t==='e_grp'){const g=e.target.value;$('#e_type').innerHTML=goalOpt(g,'');$('#e_sev').innerHTML=sevOpt(g,'')}if(['e_grp','e_sev','e_sen'].includes(t))incLv(x,true)}else if(['e_L','e_S','e_life','e_date'].includes(t))envLv(true);return}
  const k=e.target.dataset.rs;
  if(k){const v={L:x.L,S:x.S};v[k]=+e.target.value;api('rescore',{id,L:v.L,S:v.S,life:x.life}).then(r=>after(id,'ประเมินใหม่: '+lvOf(normF(r)).n)(r),err)}
  if(e.target.id==='dsev'||e.target.id==='dsen')api('incRegrade',{id,sev:$('#dsev').value,sentinel:$('#dsen').checked}).then(r=>after(id,'ปรับระดับ: '+lvOf(normI(r)).n)(r),err);
@@ -618,7 +700,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#dw').hidden)cl
 function shrink(file){return new Promise((res,rej)=>{const r=new FileReader();r.onerror=()=>rej(new Error('อ่านรูปไม่ได้'));r.onload=()=>{const im=new Image();im.onerror=()=>rej(new Error('ไฟล์รูปไม่รองรับ'));im.onload=()=>{const s=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.72))};im.src=r.result};r.readAsDataURL(file)})}
 
 /* ---------- Router & events ---------- */
-const VIEWS={dashboard:vDash,risk:vRisk,round:vRound,issues:vIssues,report:vReport,setup:vSetup};
+const VIEWS={dashboard:vDash,risk:vRisk,round:vRound,issues:vIssues,report:vReport,setup:vSetup,users:vUsers};
 function route(){if(!S.user)return;const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'dashboard';$('#main').innerHTML=VIEWS[v]();document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));$('#side').classList.remove('open');$('#shade').classList.remove('on')}
 window.addEventListener('hashchange',()=>{route();try{window.scrollTo(0,0)}catch(e){}});
 $('#menu').onclick=()=>{$('#side').classList.add('open');$('#shade').classList.add('on')};
@@ -640,6 +722,9 @@ M.addEventListener('click',e=>{
  const p3=e.target.closest('[data-p3]');if(p3){if(IM.grp!==p3.dataset.p3){IM.grp=p3.dataset.p3;IM.type='';IM.sev='';if(IM.grp!=='Patient')IM.hn=''}route();return}
  const sv=e.target.closest('[data-sev]');if(sv){IM.sev=sv.dataset.sev;sv.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===sv));$('#ibox').innerHTML=imBox();return}
  const id=e.target.id;
+ const ue=e.target.closest('[data-ue]');if(ue){const u=UL.find(x=>x.email===ue.dataset.ue);if(u){UF={orig:u.email,email:u.email,name:u.name,roles:u.roles.slice(),unit:u.unit,active:u.active};route();try{$('#ucard').scrollIntoView({behavior:'smooth'})}catch(x){}}return}
+ if(id==='ureset'){UF=blankUF();route()}
+ if(id==='usave'){if(!UF.email.trim())return toast('กรุณาใส่อีเมล');if(!UF.roles.length)return toast('กรุณาเลือกสิทธิ์');const b=e.target;lock(b,true);api('saveUser',{f:UF}).then(r=>{UL=r;toast((UF.orig?'แก้ไข ':'เพิ่ม ')+UF.email+' แล้ว');UF=blankUF();route()},e2=>{lock(b,false);err(e2)})}
  if(id==='clrcell'){FLT.cell=null;route()}
  if(id==='freset'){FM=blankFM();route()}
  if(id==='ireset'){IM=blankIM();route()}
@@ -661,6 +746,8 @@ M.addEventListener('click',e=>{
 M.addEventListener('input',e=>{
  const k=e.target.dataset.f;if(k){FM[k]=e.target.value;return}
  const ki=e.target.dataset.i;if(ki){IM[ki]=e.target.value;return}
+ const ku=e.target.dataset.u;if(ku){UF[ku]=e.target.value;return}
+ if(e.target.id==='uq'){UQ=e.target.value;const pos=e.target.selectionStart;route();const i=$('#uq');i.focus();i.setSelectionRange(pos,pos);return}
  if(e.target.id==='fq'){FLT.q=e.target.value;const pos=e.target.selectionStart;route();const i=$('#fq');i.focus();i.setSelectionRange(pos,pos)}
  if(e.target.id==='rteam'){RD.team=e.target.value;store.set('riskround_team',RD.team)}
 });
@@ -672,6 +759,8 @@ M.addEventListener('change',e=>{
  if(id==='flife'){FM.life=e.target.checked;$('#sbox').innerHTML=scoreBox()}
  if(id==='isen'){IM.sentinel=e.target.checked;$('#ibox').innerHTML=imBox()}
  if(id==='ianon')IM.anon=e.target.checked;
+ const ur=e.target.dataset.ur;if(ur){UF.roles=e.target.checked?[...new Set([...UF.roles,ur])]:UF.roles.filter(r=>r!==ur);route()}
+ if(id==='u_active')UF.active=e.target.checked;
  if(id==='fk'){FLT.k=e.target.value;route()}if(id==='fst'){FLT.st=e.target.value;route()}if(id==='flv'){FLT.lv=e.target.value;route()}if(id==='fdp'){FLT.dept=e.target.value;route()}
  if(id==='rpm'){REP=e.target.value;route()}
  if(id==='fph'&&e.target.files[0])shrink(e.target.files[0]).then(d=>{FM.photo=d;route()},err);
