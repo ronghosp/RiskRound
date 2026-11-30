@@ -132,6 +132,25 @@ textarea.copy{width:100%;min-height:200px;font-size:14px}
 .nav a[hidden]{display:none}
 .empty{padding:28px;text-align:center;color:var(--mut)}
 textarea.copy{width:100%;min-height:220px;font-size:14px}
+.printhead,.signs{display:none}
+@page{size:A4;margin:14mm 12mm}
+@media print{
+:root{color-scheme:light}
+body{background:#fff!important;color:#000!important;font-size:12.5px}
+.dw,.toast,.busy,.login,.tabs{display:none!important}
+main{padding:0!important}
+h1{font-size:20px;margin-bottom:8px}h2{font-size:15px;margin-bottom:6px}.hl{font-size:13.5px;margin-bottom:10px}
+.card{border:1px solid #bbb!important;background:#fff!important;padding:10px 12px;border-radius:6px;break-inside:avoid}
+.grid{gap:10px}.g2{grid-template-columns:1fr 1fr!important}
+table{font-size:12px}th,td{padding:5px 6px;border-color:#ccc}tr{break-inside:avoid}
+.stack thead{display:table-header-group!important}.stack tr{display:table-row!important}.stack td{display:table-cell!important;padding:5px 6px!important}.stack td::before{content:none!important}
+.rb,.b1,.b2,.b3,.b4,.bar,.bar span,.chip{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.note,.chip{color:#444!important}
+.printhead{display:flex;justify-content:space-between;gap:12px;border-bottom:2px solid #0b5d55;padding-bottom:6px;margin-bottom:12px;font-size:12px}
+.signs{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:36px;break-inside:avoid;font-size:13px;text-align:center}
+.signs p{margin:0 0 4px}
+h2.sec{break-before:auto}
+}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -168,7 +187,7 @@ textarea.copy{width:100%;min-height:220px;font-size:14px}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.1.1';
+const VER='v1.1.2';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -457,7 +476,8 @@ function vReport(){
  <div class="grid g2"><div class="card"><h2>รายงานในเดือน แยก 3P × ระดับ</h2>${tbl([['กลุ่ม'],['ต่ำ',1],['ปานกลาง',1],['สูง',1],['สูงมาก',1],['รวม',1]],p3T)}</div>
  <div class="card"><h2>หน่วยงานที่ยังไม่มีรายงานเดือนนี้</h2><p>${R.silent.map(esc).join(', ')||'ทุกหน่วยงานมีรายงาน'}</p></div></div>
  <div class="card" style="margin-top:16px"><h2>เหตุการณ์ระดับสูง–สูงมากที่ยังไม่ปิด</h2>${tbl([['ระดับ'],['เหตุการณ์'],['หน่วยงาน'],['RCA'],['HRMS'],['กำหนด']],R.Ihi.map(x=>`<tr><td>${badge(x)}</td><td>${esc(x.title)} <span class="note">${esc(x.id)} · ${esc(x.grp)} ${esc(String(x.type).split(':')[0])}</span></td><td>${esc(x.dept)}</td><td>${x.rca==='done'?'ทำแล้ว':x.rca==='need'?'<b class="od">ค้าง</b>':'-'}</td><td>${x.hrms?'ส่งแล้ว':'ยัง'}</td><td>${dueTxt(x)}</td></tr>`).join(''),'stack')}<p class="note">ไม่แสดง HN และรายละเอียดผู้ป่วยในรายงานผู้บริหาร</p></div>`:'';
- return `<div class="noprint" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px"><div><label for="rpm">เดือนที่รายงาน</label><select id="rpm" style="width:auto">${lastMonths(12).reverse().map(m=>`<option value="${m}"${m===REP?' selected':''}>${mLabel(m)}</option>`).join('')}</select></div><button class="btn p" id="cpy">คัดลอกสรุปไปใส่รายงานการประชุม</button></div>
+ return `<div class="noprint" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px"><div><label for="rpm">เดือนที่รายงาน</label><select id="rpm" style="width:auto">${lastMonths(12).reverse().map(m=>`<option value="${m}"${m===REP?' selected':''}>${mLabel(m)}</option>`).join('')}</select></div><button class="btn p" id="prt">พิมพ์ / บันทึกเป็น PDF</button><button class="btn" id="cpy">คัดลอกสรุปไปใส่รายงานการประชุม</button></div>
+ <div class="printhead"><b>โรงพยาบาลร้องกวาง · รายงานบริหารความเสี่ยงเสนอ กกบ.</b><span>พิมพ์ ${fmt(TODAY)} · Risk Round ${VER}</span></div>
  <h1>รายงานบริหารความเสี่ยงเสนอ กกบ. — ${mLabel(REP)}</h1>
  <div class="card"><h2>ข้อเสนอเพื่อพิจารณา/สั่งการ</h2><ol class="prop">${R.props.map(p=>`<li>${esc(p)}</li>`).join('')||'<li>ไม่มี</li>'}</ol></div>
  <h2 style="margin:28px 0 12px;font-size:24px">ส่วนที่ 1 ENV round</h2>
@@ -466,7 +486,8 @@ function vReport(){
  <div class="card"><h2>หน่วยงานที่มีเรื่องเกินกำหนด</h2>${tbl([['หน่วยงาน'],['เรื่อง',1]],R.dod.map(x=>`<tr><td>${esc(x.d)}</td><td class="r od">${x.n}</td></tr>`).join(''))}</div></div>
  <div class="card" style="margin-top:16px"><h2>ความเสี่ยงสูง–สูงมากที่ยังค้าง</h2>${tbl([['คะแนน'],['เรื่อง'],['หน่วยงาน'],['ผู้รับผิดชอบ'],['กำหนด']],R.hi.map(f=>`<tr><td>${badge(f)}</td><td>${esc(f.desc)} <span class="note">${esc(f.id)}</span></td><td>${esc(f.dept)}</td><td>${esc(f.owner)}</td><td>${dueTxt(f)}</td></tr>`).join(''),'stack')}</div>
  <div class="card" style="margin-top:16px"><h2>รายการที่ต้องใช้งบ (ขอมติ)</h2>${tbl([['คะแนน'],['เรื่อง'],['หน่วยงาน'],['ประมาณการ (บาท)',1]],R.bud.map(f=>`<tr><td>${badge(f)}</td><td>${esc(f.desc)}</td><td>${esc(f.dept)}</td><td class="r">${baht(f.cost)}</td></tr>`).join('')+(R.bud.length?`<tr><td></td><td><b>รวม</b></td><td></td><td class="r"><b>${baht(R.sum)}</b></td></tr>`:''),'stack')}</div>
- ${risk}<p class="note">พิมพ์/บันทึก PDF จากเมนูเบราว์เซอร์ — แถบเมนูจะถูกซ่อนอัตโนมัติ</p>`;
+ ${risk}<p class="note noprint">กด “พิมพ์ / บันทึกเป็น PDF” แล้วเลือกเครื่องพิมพ์ หรือ “บันทึกเป็น PDF” (มือถือ: แชร์ → พิมพ์ → บันทึก) — พิมพ์เฉพาะรายงาน ไม่มีเมนู</p>
+ <div class="signs"><div><p>ลงชื่อ ...................................................</p><p>(...................................................)</p><p>ผู้รายงาน</p></div><div><p>ลงชื่อ ...................................................</p><p>(...................................................)</p><p>ประธานคณะกรรมการบริหารความเสี่ยง</p></div></div>`;
 }
 function repText(){
  const R=repData();
@@ -595,6 +616,7 @@ M.addEventListener('click',e=>{
   const b=e.target;lock(b,true);b.textContent='กำลังส่ง…';
   api('saveIncident',{f:IM}).then(r=>{normI(r);upsert(r);toast(`ส่งรายงาน ${r.id} — ความเสี่ยง${lvOf(r).n}${r.rep?' (เกิดซ้ำ)':''}`,3500);IM=blankIM();route()},e2=>{lock(b,false);b.textContent='ส่งรายงาน';err(e2)});
  }
+ if(id==='prt'){try{window.print()}catch(x){toast('เบราว์เซอร์นี้สั่งพิมพ์จากปุ่มไม่ได้ — ใช้เมนูพิมพ์ของเบราว์เซอร์แทน',4000)}}
  if(id==='cpy'){const t=repText();const fb=()=>{$('#dlg').innerHTML=`<h2>คัดลอกข้อความนี้</h2><textarea class="copy" id="cpt">${esc(t)}</textarea><div class="acts"><button class="btn" id="dx">ปิด</button></div>`;$('#dw').hidden=false;$('#dlg').dataset.id='';const a=$('#cpt');a.focus();a.select()};try{navigator.clipboard.writeText(t).then(()=>toast('คัดลอกแล้ว'),fb)}catch(x){fb()}}
 });
 M.addEventListener('input',e=>{
