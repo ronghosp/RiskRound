@@ -21,10 +21,12 @@
  *  rm        ทีมบริหารความเสี่ยง — เห็นรายงานความเสี่ยงทุกหน่วย ปรับระดับ RCA HRMS ปิดเรื่อง
  *  unit      กรรมการความเสี่ยงหน่วยงาน — รายงาน/ติดตามความเสี่ยง 3P ของหน่วยงานตน (unit = ชื่อหน่วยงาน)
  *  owner     ผู้รับผิดชอบแก้ไข ENV (unit = ชื่อผู้รับผิดชอบ/หน่วยงาน)
+ *  qm        ผู้จัดการคุณภาพ — เข้าถึงรายงานจาก LINE OA (คัดแยก) + ดูรายงาน 3P ทุกหน่วย
  *  viewer    ผู้บริหาร/กกบ. — ดูภาพรวม (ไม่เห็น HN และชื่อผู้รายงาน)
+ *  ** ข้อมูลจาก LINE OA: เฉพาะ admin และ qm เท่านั้น **
  */
 
-const VERSION = 'v1.3.0';
+const VERSION = 'v1.3.1';
 const TZ = 'Asia/Bangkok';
 const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
@@ -97,8 +99,8 @@ function handle_(req) {
       case 'users': need_(u, ['admin']); return ok_(listUsers_());
       case 'saveUser': need_(u, ['admin']); return ok_(saveUser_(u, req.f || {}));
       // LINE OA inbox
-      case 'lineSync': need_(u, ['admin', 'rm']); return ok_(Object.assign(syncLineInbox_(true), { inbox: inbox_() }));
-      case 'lineTriage': need_(u, ['admin', 'rm']); return ok_(lineTriage_(u, req.rid, req.b || {}));
+      case 'lineSync': need_(u, ['admin', 'qm']); return ok_(Object.assign(syncLineInbox_(true), { inbox: inbox_() }));
+      case 'lineTriage': need_(u, ['admin', 'qm']); return ok_(lineTriage_(u, req.rid, req.b || {}));
     }
     throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -115,7 +117,7 @@ function setup() {
   const a = mk_(ss, SH.A, ['ts', 'id', 'by', 'type', 'text']); a.getRange(1, 1, a.getMaxRows(), 5).setNumberFormat('@');
   const u = mk_(ss, SH.U, ['email', 'name', 'role', 'unit', 'active']);
   if (u.getLastRow() === 1) u.appendRow([Session.getEffectiveUser().getEmail(), 'ผู้ดูแลระบบ', 'admin', 'ENV', 'TRUE']);
-  u.getRange('G1').setValue('role (หลายค่าคั่นด้วย ,): admin | inspector = ทีม ENV | rm = ทีมบริหารความเสี่ยง | unit = กรรมการความเสี่ยงหน่วยงาน (ช่อง unit = ชื่อหน่วยงานให้ตรงชีต Lists) | owner = ผู้รับผิดชอบแก้ไข ENV | viewer = ผู้บริหาร/กกบ.');
+  u.getRange('G1').setValue('role (หลายค่าคั่นด้วย ,): admin | inspector = ทีม ENV | rm = ทีมบริหารความเสี่ยง | qm = ผู้จัดการคุณภาพ (เข้าถึงข้อมูล LINE OA ได้ร่วมกับ admin เท่านั้น) | unit = กรรมการความเสี่ยงหน่วยงาน (ช่อง unit = ชื่อหน่วยงานให้ตรงชีต Lists) | owner = ผู้รับผิดชอบแก้ไข ENV | viewer = ผู้บริหาร/กกบ.');
   const c = mk_(ss, SH.C, ['key', 'value', 'note']);
   if (c.getLastRow() === 1) {
     c.getRange(2, 1, 5, 3).setValues([
@@ -324,7 +326,7 @@ function bootstrap_(u) {
   const ctypes = rows_(SH.T).filter(r => r.active === '' || truthy_(r.active)).map(r => [r.group, r.code + ': ' + r.title]);
   const incidents = rows_(SH.I).filter(o => canSeeInc_(u, o)).map(o => incClient_(u, o));
   let inbox = null, lineErr = '';
-  if (has_(u, ['admin', 'rm'])) {
+  if (has_(u, ['admin', 'qm'])) {
     try { syncLineInbox_(false); } catch (e) { lineErr = String(e.message || e); }
     inbox = inbox_();
   }
@@ -425,7 +427,7 @@ function reopen_(u, id, note) {
 
 /* ================= Clinical incidents ================= */
 function canSeeInc_(u, o) {
-  if (has_(u, ['admin', 'rm', 'viewer'])) return true;
+  if (has_(u, ['admin', 'rm', 'qm', 'viewer'])) return true;
   return has_(u, ['unit']) && !!u.unit && (o.unit === u.unit || o.reportUnit === u.unit);
 }
 function canWorkInc_(u, o) {
@@ -434,7 +436,7 @@ function canWorkInc_(u, o) {
 }
 /** viewer เห็นภาพรวมแต่ไม่เห็น HN/ชื่อผู้รายงาน */
 function incClient_(u, o) {
-  const full = has_(u, ['admin', 'rm']) || canWorkInc_(u, o);
+  const full = has_(u, ['admin', 'rm', 'qm']) || canWorkInc_(u, o);
   return {
     id: o.id, eventDate: o.eventDate, eventTime: o.eventTime, unit: o.unit, reportUnit: o.reportUnit, grp: o.grp, type: o.type, title: o.title,
     desc: o.desc, hn: full ? o.hn : '', sev: o.sev, sentinel: truthy_(o.sentinel), immediate: o.immediate,
@@ -546,7 +548,7 @@ function incReopen_(u, id) {
 }
 
 /* ================= Admin: แก้ไขทุกรายการ + จัดการผู้ใช้ ================= */
-const ROLES = ['admin', 'inspector', 'rm', 'unit', 'owner', 'viewer'];
+const ROLES = ['admin', 'inspector', 'rm', 'qm', 'unit', 'owner', 'viewer'];
 const STS = ['open', 'doing', 'verify', 'closed'];
 const changed_ = (a, b, keys) => keys.filter(k => String(a[k] == null ? '' : a[k]) !== String(b[k] == null ? '' : b[k])).join(', ');
 const inList_ = (arr, v, old) => arr.indexOf(v) >= 0 || v === old;

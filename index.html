@@ -198,7 +198,7 @@ h2.sec{break-before:auto}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.3.0';
+const VER='v1.3.1';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -235,7 +235,7 @@ const stl=x=>(x.kind==='inc'?STC:ST)[x.status]||x.status;
 const NEXT={open:'doing',doing:'verify',verify:'closed'};
 const Ld=['','แทบไม่เกิด','นานๆ ครั้ง','อาจเกิดได้','เกิดบ่อย','เกิดแน่/กำลังเกิด'];
 const Sd=['','เล็กน้อย ไม่กระทบ','รบกวนงาน/เสียหายเล็กน้อย','บาดเจ็บเล็กน้อย/เสียหายปานกลาง','บาดเจ็บรุนแรง/หยุดบริการบางส่วน','เสียชีวิต/อัคคีภัย/หยุดทั้งหน่วย'];
-const ROLE={admin:'ผู้ดูแลระบบ',inspector:'ทีม ENV',rm:'ทีมบริหารความเสี่ยง',unit:'กรรมการความเสี่ยงหน่วยงาน',owner:'ผู้รับผิดชอบแก้ไข ENV',viewer:'ผู้บริหาร/ดูอย่างเดียว'};
+const ROLE={admin:'ผู้ดูแลระบบ',inspector:'ทีม ENV',rm:'ทีมบริหารความเสี่ยง',qm:'ผู้จัดการคุณภาพ',unit:'กรรมการความเสี่ยงหน่วยงาน',owner:'ผู้รับผิดชอบแก้ไข ENV',viewer:'ผู้บริหาร/ดูอย่างเดียว'};
 
 /* ---------- API ---------- */
 const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
@@ -260,7 +260,8 @@ let S={user:null,lists:{depts:[],cats:[],owners:[]},check:[],ctypes:[],F:[],I:[]
 const has=(...r)=>!!S.user&&r.some(x=>S.user.roles.includes(x));
 const isInsp=()=>has('admin','inspector');
 const isRm=()=>has('admin','rm');
-const canRisk=()=>has('admin','rm','unit','viewer');
+const isLine=()=>has('admin','qm');
+const canRisk=()=>has('admin','rm','qm','unit','viewer');
 const canReport=()=>has('admin','rm','unit');
 const canWork=x=>x.kind==='inc'?(isRm()||(has('unit')&&!!S.user.unit&&(x.unit===S.user.unit||x.reportUnit===S.user.unit))):(isInsp()||(has('owner')&&(S.user.unit===x.owner||(x.owner==='หน่วยงานเจ้าของพื้นที่'&&S.user.unit===x.dept))));
 const normF=x=>Object.assign(x,{kind:'env',title:x.desc});
@@ -286,7 +287,7 @@ function boot(){
   document.querySelector('#nav [data-v=round]').hidden=!isInsp();
   document.querySelector('#nav [data-v=risk]').hidden=!canReport();
   document.querySelector('#nav [data-v=users]').hidden=!has('admin');UL=null;UF=null;
-  document.querySelector('#nav [data-v=line]').hidden=!isRm();setLineBadge();
+  document.querySelector('#nav [data-v=line]').hidden=!isLine();setLineBadge();
   $('#who').innerHTML=`<b>${esc(S.user.name)}</b><br>${S.user.roles.map(r=>esc(ROLE[r]||r)).join(', ')}${S.user.unit?' · '+esc(S.user.unit):''}<br><button id="logout">ออกจากระบบ</button>`;
   if(!location.hash&&has('unit')&&!has('admin','rm','inspector'))location.hash='risk';else route();
  },err);
@@ -337,7 +338,7 @@ function lineCard(r){
  <div class="d">${r.state==='new'||r.state==='closed_line'?`<button class="btn p" data-tri="${esc(r.rid)}">คัดแยก</button>`:''}</div></div>`;
 }
 function vLine(){
- if(!isRm())return `<h1>รับแจ้งจาก LINE OA</h1><div class="card empty">เฉพาะทีมบริหารความเสี่ยงและผู้ดูแลระบบ</div>`;
+ if(!isLine())return `<h1>รับแจ้งจาก LINE OA</h1><div class="card empty">เฉพาะผู้ดูแลระบบและผู้จัดการคุณภาพ</div>`;
  const all=inboxFY(),rows=all.filter(r=>LF==='all'||r.state===LF).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
  const cnt=k=>all.filter(r=>r.state===k).length;
  return `<h1>รับแจ้งจาก LINE OA — รอคัดแยก ${cnt('new')} เรื่อง</h1><p class="sub">${pLabel()} · ดึงจากชีต LINE อัตโนมัติทุก 15 นาที · คัดแยกเป็นความเสี่ยง 3P หรือ ENV แล้วติดตามใน Risk Round ที่เดียว สถานะจะอัปเดตกลับไปที่ LINE</p>
@@ -459,7 +460,7 @@ function vDashRisk(){
  return `<h1>รายงานความเสี่ยงค้าง ${O.length} เรื่อง — ระดับสูงขึ้นไป ${hi.length} · RCA ค้าง ${rca.length}</h1>
  <p class="sub">${pLabel()} · Thailand 3P Safety Goals 2024 · HA ฉบับที่ 6 ตอน II-1.2 · เดือนนี้รายงาน ${M.length} เรื่อง</p>
  <div class="kpis"><div class="kpi red"><b>${hi.filter(x=>lvOf(x).k===4).length}</b><span>สูงมาก (G–I / 4–5 / Sentinel) ค้าง</span></div><div class="kpi or"><b>${rca.length}</b><span>รอทำ RCA</span></div><div class="kpi red"><b>${od.length}</b><span>เกินกำหนดทบทวน</span></div><div class="kpi"><b>${nh.length}</b><span>ระดับสูงขึ้นไป ยังไม่ส่ง HRMS</span></div></div>
- <div class="grid g3"><div class="card"><h2>ต้องติดตามก่อน</h2>${O.slice().sort(prio).slice(0,6).map(qRow).join('')||'<p class="note">ไม่มีเรื่องค้าง</p>'}<p><a href="#issues" data-k="inc">ดูทั้งหมด →</a></p>${isRm()&&lineNew()?`<p><a href="#line"><b>รายงานจาก LINE รอคัดแยก ${lineNew()} เรื่อง →</b></a></p>`:''}</div>
+ <div class="grid g3"><div class="card"><h2>ต้องติดตามก่อน</h2>${O.slice().sort(prio).slice(0,6).map(qRow).join('')||'<p class="note">ไม่มีเรื่องค้าง</p>'}<p><a href="#issues" data-k="inc">ดูทั้งหมด →</a></p>${isLine()&&lineNew()?`<p><a href="#line"><b>รายงานจาก LINE รอคัดแยก ${lineNew()} เรื่อง →</b></a></p>`:''}</div>
  <div class="card"><h2>3P ใน${pLabel()}</h2><div class="mini">${Object.keys(P3).map(g=>`<div><b>${Y.filter(x=>x.grp===g).length}</b>${g}<br><span class="note">${P3[g]}</span></div>`).join('')}</div>
  <h2 style="margin-top:16px">Patient: near miss vs เกิดอันตราย</h2><div class="bar" style="height:22px"><span class="b1" style="width:${pt.length?nm/pt.length*100:0}%"></span><span class="b3" style="width:${pt.length?hm/pt.length*100:0}%"></span></div>
  <p class="note">A–D ${nm} เรื่อง · E–I ${hm} เรื่อง — สัดส่วน near miss สูงสะท้อนวัฒนธรรมการรายงานที่ดี</p></div></div>
@@ -623,12 +624,12 @@ function vSetup(){
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>ENV: ระดับและกำหนดเวลาแก้ไข</h2>${tbl([['ระดับ'],['คะแนน L×S'],['SLA']],LV.map(l=>`<tr><td><span class="rb b${l.k}" style="min-width:16px;height:16px"></span> ${l.n}</td><td>${l.k===4?'17–25 หรือคุกคามชีวิต':l.k===3?'10–16':l.k===2?'5–9':'1–4'}</td><td>${l.sla}</td></tr>`).join(''))}</div>
  <div class="card"><h2>ENV: นิยาม L และ S</h2>${tbl([[''],['โอกาสเกิด (L)'],['ความรุนแรง (S)']],[1,2,3,4,5].map(n=>`<tr><td><b>${n}</b></td><td>${Ld[n]}</td><td>${Sd[n]}</td></tr>`).join(''))}</div></div>
  <div class="grid g3" style="margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${goals}</div>
- <div class="card" style="margin-top:16px"><h2>สิทธิ์ผู้ใช้</h2>${tbl([['role'],['ความหมาย']],Object.entries(ROLE).map(([k,v])=>`<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join(''))}<p class="note">viewer เห็นภาพรวมรายงานความเสี่ยงแต่ไม่เห็น HN และชื่อผู้รายงาน · unit เห็นเฉพาะรายงานของหน่วยงานตน</p><button class="btn" id="reload">โหลดข้อมูลใหม่</button> <span class="note">${VER}</span></div>`;
+ <div class="card" style="margin-top:16px"><h2>สิทธิ์ผู้ใช้</h2>${tbl([['role'],['ความหมาย']],Object.entries(ROLE).map(([k,v])=>`<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join(''))}<p class="note">viewer เห็นภาพรวมรายงานความเสี่ยงแต่ไม่เห็น HN และชื่อผู้รายงาน · unit เห็นเฉพาะรายงานของหน่วยงานตน · ข้อมูลจาก LINE OA เข้าถึงได้เฉพาะ admin และ qm</p><button class="btn" id="reload">โหลดข้อมูลใหม่</button> <span class="note">${VER}</span></div>`;
 }
 
 /* ---------- Admin: ผู้ใช้งาน ---------- */
 let UL=null,UF=null,UQ='';
-const ROLE_DESC={admin:'ทำได้ทุกอย่าง แก้ไขทุกรายการ จัดการผู้ใช้',inspector:'ทีม ENV บันทึก/ประเมิน/ปิดเรื่อง ENV',rm:'ทีม RM เห็นรายงาน 3P ทุกหน่วย ปรับระดับ RCA HRMS ปิดเรื่อง',unit:'กรรมการความเสี่ยงหน่วยงาน รายงาน/ติดตามเฉพาะหน่วยตน',owner:'ผู้รับผิดชอบแก้ไข ENV ของหน่วย/งานตน',viewer:'ผู้บริหาร/กกบ. ดูภาพรวม (ไม่เห็น HN/ผู้รายงาน)'};
+const ROLE_DESC={admin:'ทำได้ทุกอย่าง แก้ไขทุกรายการ จัดการผู้ใช้',inspector:'ทีม ENV บันทึก/ประเมิน/ปิดเรื่อง ENV',rm:'ทีม RM เห็นรายงาน 3P ทุกหน่วย ปรับระดับ RCA HRMS ปิดเรื่อง (ไม่เห็นข้อมูล LINE)',qm:'เข้าถึง/คัดแยกรายงานจาก LINE OA (เฉพาะ admin และ qm) + ดูรายงาน 3P ทุกหน่วย',unit:'กรรมการความเสี่ยงหน่วยงาน รายงาน/ติดตามเฉพาะหน่วยตน',owner:'ผู้รับผิดชอบแก้ไข ENV ของหน่วย/งานตน',viewer:'ผู้บริหาร/กกบ. ดูภาพรวม (ไม่เห็น HN/ผู้รายงาน)'};
 const blankUF=()=>({orig:'',email:'',name:'',roles:[],unit:'',active:true});
 function vUsers(){
  if(!has('admin'))return `<h1>ผู้ใช้งาน</h1><div class="card empty">เฉพาะผู้ดูแลระบบ</div>`;
