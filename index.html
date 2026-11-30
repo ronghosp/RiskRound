@@ -134,6 +134,11 @@ textarea.copy{width:100%;min-height:200px;font-size:14px}
 .empty{padding:28px;text-align:center;color:var(--mut)}
 textarea.copy{width:100%;min-height:220px;font-size:14px}
 .printhead,.signs{display:none}
+.mx2{display:grid;grid-template-columns:8.5em repeat(5,minmax(0,1fr));gap:5px;font-size:13px}
+.mx2 .c{aspect-ratio:1.6}.mx2 .c.sel{outline:3px solid var(--ink);outline-offset:1px}
+.mx2 .ax{display:flex;align-items:center;color:var(--mut);line-height:1.2}.mx2 .axc{justify-content:center;text-align:center}
+tr[data-goal]{cursor:pointer}tr[data-goal]:hover td{background:color-mix(in srgb,var(--pri) 6%,transparent)}
+@media(max-width:600px){.mx2{grid-template-columns:5.5em repeat(5,minmax(0,1fr))}.mx2 .c{font-size:16px}}
 @page{size:A4;margin:14mm 12mm}
 @media print{
 :root{color-scheme:light}
@@ -188,7 +193,7 @@ h2.sec{break-before:auto}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.1.3';
+const VER='v1.1.4';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -292,6 +297,33 @@ function lastMonths(n){const out=[];const d=P(TODAY);for(let i=n-1;i>=0;i--){out
 const tbl=(head,rows,cls)=>`<table class="${cls||''}"><thead><tr>${head.map(h=>`<th${h[1]?' class="r"':''}>${h[0]}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${head.length}">ไม่มี</td></tr>`}</tbody></table>`;
 const hbar=(label,n,max,cls,extra)=>`<div class="row"><span>${label}</span><div class="bar" style="width:${Math.max(n/Math.max(max,1)*100,n?2:0)}%"><span class="${cls||''}" style="width:100%;${extra||''}"></span></div><span class="n">${n}</span></div>`;
 
+/* ---------- Clinical matrix: ความถี่ × ระดับรุนแรงสูงสุด ต่อเป้าหมาย 3P (12 เดือน) ---------- */
+const FB=[[1,1,'1'],[2,3,'2–3'],[4,6,'4–6'],[7,10,'7–10'],[11,1e9,'>10']];
+const SKL={4:'สูงมาก',3:'สูง',2:'ปานกลาง',1:'ต่ำ'},SKS={4:'G–I · 4–5',3:'E–F · 3',2:'C–D · 2',1:'A–B · 1'};
+function goalStats(list){
+ const m={};
+ list.forEach(x=>{const k=x.grp+'|'+x.type;const g=m[k]||(m[k]={key:k,grp:x.grp,type:x.type,n:0,lo:0,hi:0,sk:0,v:-1,sev:'',open:0,units:new Set()});
+  g.n++;const sk=lvOf(x).k;if(sk>g.sk||(sk===g.sk&&val(x)>g.v)){g.sk=sk;g.v=val(x);g.sev=x.sev+(x.sentinel?' (Sentinel)':'')}
+  if(sk>=3)g.hi++;else g.lo++;if(isOpen(x))g.open++;g.units.add(x.dept)});
+ return Object.values(m).map(g=>{g.fb=FB.findIndex(b=>g.n>=b[0]&&g.n<=b[1]);g.pk=Math.min(4,g.sk+(g.fb>=2?1:0));g.u=g.units.size;return g})
+  .sort((a,b)=>b.pk-a.pk||b.n-a.n||b.sk-a.sk);
+}
+const code=t=>String(t).split(':')[0];
+let GM=null;
+function vMatrix(G){
+ let mx='';
+ for(let sk=4;sk>=1;sk--){mx+=`<div class="ax"><span><b>${SKL[sk]}</b><br>${SKS[sk]}</span></div>`;
+  FB.forEach((b,fb)=>{const n=G.filter(g=>g.sk===sk&&g.fb===fb).length,pk=Math.min(4,sk+(fb>=2?1:0)),on=GM&&GM[0]===sk&&GM[1]===fb;
+   mx+=`<button class="c b${pk}${n?'':' z'}${on?' sel':''}" ${n?`data-gm="${sk},${fb}"`:'disabled'} aria-label="${SKL[sk]} เกิด ${b[2]} ครั้ง: ${n} เป้าหมาย">${n||''}</button>`})}
+ mx+='<div class="ax">ครั้ง/12 ด.</div>'+FB.map(b=>`<div class="ax axc">${b[2]}</div>`).join('');
+ const rows=(GM?G.filter(g=>g.sk===GM[0]&&g.fb===GM[1]):G).slice(0,GM?50:10);
+ return `<div class="card" style="margin-top:16px"><h2>Matrix ความเสี่ยงคลินิก: ความถี่ × ความรุนแรงสูงสุด (12 เดือน)</h2>
+ <div class="grid g3"><div><div class="mx2">${mx}</div><p class="note">ตัวเลขในช่อง = จำนวนเป้าหมาย 3P · สีช่อง = ระดับรุนแรงสูงสุด และยกขึ้น 1 ระดับเมื่อเกิดตั้งแต่ 4 ครั้ง · คำนวณจากรายงานอัตโนมัติ ไม่ต้องกรอกเพิ่ม · แตะช่องเพื่อกรอง</p></div>
+ <div><h2>${GM?`${SKL[GM[0]]} · เกิด ${FB[GM[1]][2]} ครั้ง <button class="btn" id="gmclr" style="min-height:34px;padding:4px 10px">ดูทั้งหมด</button>`:'ควรแก้เชิงระบบก่อน'}</h2>
+ ${tbl([['ลำดับ'],['เป้าหมาย'],['ครั้ง',1],['สูงขึ้นไป',1],['หน่วย',1]],rows.map(g=>`<tr data-goal="${esc(g.key)}"><td><span class="rb b${g.pk}" style="height:24px;font-size:12px;white-space:nowrap">${LVK[g.pk].n}</span></td><td><b>${esc(g.grp)} ${esc(code(g.type))}</b> ${esc(String(g.type).split(':').slice(1).join(':'))}<br><span class="note">รุนแรงสุด ${esc(g.sev)} · ยังเปิด ${g.open}</span></td><td class="r">${g.n}</td><td class="r">${g.hi}</td><td class="r">${g.u}</td></tr>`).join(''),'stack')}
+ <p class="note">แตะแถวเพื่อดูรายงานของเป้าหมายนั้น</p></div></div></div>`;
+}
+
 /* ---------- Dashboard ---------- */
 let DK='env',FLT={k:'',lv:'',st:'act',dept:'',q:'',cell:null};
 function vDash(){
@@ -351,6 +383,7 @@ function vDashRisk(){
  <div class="card"><h2>3P ใน 12 เดือน</h2><div class="mini">${Object.keys(P3).map(g=>`<div><b>${Y.filter(x=>x.grp===g).length}</b>${g}<br><span class="note">${P3[g]}</span></div>`).join('')}</div>
  <h2 style="margin-top:16px">Patient: near miss vs เกิดอันตราย</h2><div class="bar" style="height:22px"><span class="b1" style="width:${pt.length?nm/pt.length*100:0}%"></span><span class="b3" style="width:${pt.length?hm/pt.length*100:0}%"></span></div>
  <p class="note">A–D ${nm} เรื่อง · E–I ${hm} เรื่อง — สัดส่วน near miss สูงสะท้อนวัฒนธรรมการรายงานที่ดี</p></div></div>
+ ${vMatrix(goalStats(Y))}
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>Patient แยกระดับ A–I</h2>${sevP.map(x=>hbar(x.s+' '+SEV_P[x.s],x.n,mxP,'b'+SEVK[x.s])).join('')}
  <h2 style="margin-top:16px">Personnel/People แยกระดับ 1–5</h2>${sevN.map(x=>hbar('ระดับ '+x.s,x.n,mxN,'b'+SEVK[x.s])).join('')}</div>
  <div class="card"><h2>เป้าหมายความปลอดภัยที่รายงานมากสุด</h2>${topG.map(([k,n])=>hbar(gname(k),n,mxG,'','background:var(--pri)')).join('')||'<p class="note">ยังไม่มี</p>'}
@@ -464,6 +497,8 @@ function repData(){
   if(ivh.length)props.push(`3P: รับทราบเหตุการณ์ระดับสูงมาก ${ivh.length} เรื่อง (${ivh.map(x=>x.id).join(', ')}) และติดตามผล RCA`);
   if(Irca.length)props.push(`3P: เร่งทำ RCA ที่ค้าง ${Irca.length} เรื่อง ให้แล้วเสร็จตามกำหนด`);
   if(Inh.length)props.push(`3P: ทีม RM ส่งข้อมูลระดับสูงขึ้นไปเข้า HRMS ที่ยังค้าง ${Inh.length} เรื่อง`);
+  const G=goalStats(I.filter(x=>x.date>=lastMonths(12)[0])).filter(g=>g.pk>=3);
+  if(G.length)props.push(`3P: มอบทีมนำทางคลินิก/RM วางมาตรการเชิงระบบสำหรับเป้าหมายที่ความเสี่ยงสูง ${G.slice(0,5).map(g=>g.grp+' '+code(g.type)).join(', ')}`);
   if(silent.length&&silent.length<S.lists.depts.length)props.push(`3P: กระตุ้นการรายงานในหน่วยงานที่ไม่มีรายงานเดือนนี้ ${silent.length} หน่วย`);
  }
  return{M,O,hi,bud,sum,dod,cl,props,IM_,IO,Ihi,Irca,Inh,Icl,silent};
@@ -476,6 +511,7 @@ function vReport(){
  <p class="hl">เดือนนี้รายงาน ${R.IM_.length} เรื่อง ปิดได้ ${R.Icl.length} · ค้าง ${R.IO.length} เรื่อง (สูงขึ้นไป ${R.Ihi.length}) · RCA ค้าง ${R.Irca.length} · ยังไม่ส่ง HRMS ${R.Inh.length}</p>
  <div class="grid g2"><div class="card"><h2>รายงานในเดือน แยก 3P × ระดับ</h2>${tbl([['กลุ่ม'],['ต่ำ',1],['ปานกลาง',1],['สูง',1],['สูงมาก',1],['รวม',1]],p3T)}</div>
  <div class="card"><h2>หน่วยงานที่ยังไม่มีรายงานเดือนนี้</h2><p>${R.silent.map(esc).join(', ')||'ทุกหน่วยงานมีรายงาน'}</p></div></div>
+ <div class="card" style="margin-top:16px"><h2>เป้าหมาย 3P ที่ควรแก้เชิงระบบ (ความถี่ × ความรุนแรง 12 เดือน)</h2>${tbl([['ลำดับ'],['เป้าหมาย'],['ครั้ง',1],['สูงขึ้นไป',1],['รุนแรงสุด'],['หน่วยงาน',1]],goalStats(S.I.filter(x=>x.date>=lastMonths(12)[0])).slice(0,8).map(g=>`<tr><td><span class="rb b${g.pk}" style="min-width:16px;height:16px"></span> ${LVK[g.pk].n}</td><td>${esc(g.grp)} ${esc(g.type)}</td><td class="r">${g.n}</td><td class="r">${g.hi}</td><td>${esc(g.sev)}</td><td class="r">${g.u}</td></tr>`).join(''),'stack')}<p class="note">ระดับ = ความรุนแรงสูงสุดที่เคยเกิด ยกขึ้น 1 ระดับเมื่อเกิดตั้งแต่ 4 ครั้งใน 12 เดือน</p></div>
  <div class="card" style="margin-top:16px"><h2>เหตุการณ์ระดับสูง–สูงมากที่ยังไม่ปิด</h2>${tbl([['ระดับ'],['เหตุการณ์'],['หน่วยงาน'],['RCA'],['HRMS'],['กำหนด']],R.Ihi.map(x=>`<tr><td>${badge(x)}</td><td>${esc(x.title)} <span class="note">${esc(x.id)} · ${esc(x.grp)} ${esc(String(x.type).split(':')[0])}</span></td><td>${esc(x.dept)}</td><td>${x.rca==='done'?'ทำแล้ว':x.rca==='need'?'<b class="od">ค้าง</b>':'-'}</td><td>${x.hrms?'ส่งแล้ว':'ยัง'}</td><td>${dueTxt(x)}</td></tr>`).join(''),'stack')}<p class="note">ไม่แสดง HN และรายละเอียดผู้ป่วยในรายงานผู้บริหาร</p></div>`:'';
  return `<div class="noprint" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px"><div><label for="rpm">เดือนที่รายงาน</label><select id="rpm" style="width:auto">${lastMonths(12).reverse().map(m=>`<option value="${m}"${m===REP?' selected':''}>${mLabel(m)}</option>`).join('')}</select></div><button class="btn p" id="prt">พิมพ์ / บันทึกเป็น PDF</button><button class="btn" id="cpy">คัดลอกสรุปไปใส่รายงานการประชุม</button></div>
  <div class="printhead"><b>โรงพยาบาลร้องกวาง · รายงานบริหารความเสี่ยงเสนอ กกบ.</b><span>พิมพ์ ${fmt(TODAY)} · Risk Round ${VER}</span></div>
@@ -503,7 +539,7 @@ function vSetup(){
  return `<h1>เกณฑ์ประเมินและแหล่งอ้างอิง</h1><p class="sub">รายชื่อหน่วยงาน หมวด ENV ผู้รับผิดชอบ เช็คลิสต์ เป้าหมาย 3P และผู้ใช้ แก้ไขได้ใน Google Sheet</p>
  <div class="card"><h2>อ้างอิง</h2><ul class="prop"><li>มาตรฐานโรงพยาบาลและบริการสุขภาพ ฉบับที่ 6 (สรพ.) — ตอน II-1 การบริหารงานคุณภาพ ความเสี่ยง และความปลอดภัย (II-1.2 ระบบบริหารความเสี่ยง) และตอน II-3 สิ่งแวดล้อมในการดูแลผู้ป่วย/ผู้รับผลงาน</li><li>Thailand 3P Safety Goals 2024 (Patient / Personnel / People) — สรพ.</li><li>ระดับความรุนแรง A–I สำหรับผู้ป่วย และ 1–5 สำหรับบุคลากร/ประชาชน ตามแนวทางการรายงานเข้าระบบ HRMS on cloud</li></ul></div>
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>3P: ระดับความรุนแรง → ระดับความเสี่ยง</h2>${tbl([['ระดับ'],['Patient'],['Personnel/People'],['การจัดการ']],[4,3,2,1].map(k=>`<tr><td><span class="rb b${k}" style="min-width:16px;height:16px"></span> ${LVK[k].n}</td><td>${'ABCDEFGHI'.split('').filter(s=>SEVK[s]===k).join(', ')}${k===4?' / Sentinel':''}</td><td>${'12345'.split('').filter(s=>SEVK[s]===k).join(', ')}</td><td>${CLIN_SLA[k]}</td></tr>`).join(''))}</div>
- <div class="card"><h2>Patient A–I · Personnel/People 1–5</h2>${tbl([['ระดับ'],['นิยาม']],'ABCDEFGHI'.split('').map(s=>`<tr><td><b>${s}</b></td><td>${SEV_P[s]}</td></tr>`).join('')+'12345'.split('').map(s=>`<tr><td><b>${s}</b></td><td>${SEV_N[s]}</td></tr>`).join(''))}<p class="note">นิยามระดับ 1–5 เป็นค่าเริ่มต้น ปรับให้ตรงคู่มือความเสี่ยงของโรงพยาบาลได้</p></div></div>
+ <div class="card"><h2>Patient A–I · Personnel/People 1–5</h2>${tbl([['ระดับ'],['นิยาม']],'ABCDEFGHI'.split('').map(s=>`<tr><td><b>${s}</b></td><td>${SEV_P[s]}</td></tr>`).join('')+'12345'.split('').map(s=>`<tr><td><b>${s}</b></td><td>${SEV_N[s]}</td></tr>`).join(''))}<p class="note">Matrix ความเสี่ยงคลินิกใน dashboard คำนวณอัตโนมัติ: ระดับ = ความรุนแรงสูงสุดของเป้าหมายนั้นใน 12 เดือน ยกขึ้น 1 ระดับเมื่อเกิดตั้งแต่ 4 ครั้ง</p><p class="note">นิยามระดับ 1–5 เป็นค่าเริ่มต้น ปรับให้ตรงคู่มือความเสี่ยงของโรงพยาบาลได้</p></div></div>
  <div class="grid g2" style="margin-top:16px"><div class="card"><h2>ENV: ระดับและกำหนดเวลาแก้ไข</h2>${tbl([['ระดับ'],['คะแนน L×S'],['SLA']],LV.map(l=>`<tr><td><span class="rb b${l.k}" style="min-width:16px;height:16px"></span> ${l.n}</td><td>${l.k===4?'17–25 หรือคุกคามชีวิต':l.k===3?'10–16':l.k===2?'5–9':'1–4'}</td><td>${l.sla}</td></tr>`).join(''))}</div>
  <div class="card"><h2>ENV: นิยาม L และ S</h2>${tbl([[''],['โอกาสเกิด (L)'],['ความรุนแรง (S)']],[1,2,3,4,5].map(n=>`<tr><td><b>${n}</b></td><td>${Ld[n]}</td><td>${Sd[n]}</td></tr>`).join(''))}</div></div>
  <div class="grid g3" style="margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">${goals}</div>
@@ -594,7 +630,10 @@ $('#who').addEventListener('click',e=>{if(e.target.id==='logout'){api('logout').
 const M=$('#main');
 M.addEventListener('click',e=>{
  const q=e.target.closest('[data-open]');if(q)return openDlg(q.dataset.open);
- const dk=e.target.closest('[data-dk]');if(dk){DK=dk.dataset.dk;route();return}
+ const dk=e.target.closest('[data-dk]');if(dk){DK=dk.dataset.dk;GM=null;route();return}
+ const gm=e.target.closest('[data-gm]');if(gm){const v=gm.dataset.gm.split(',').map(Number);GM=GM&&GM[0]===v[0]&&GM[1]===v[1]?null:v;route();return}
+ if(e.target.id==='gmclr'){GM=null;route();return}
+ const gr=e.target.closest('[data-goal]');if(gr){const t=gr.dataset.goal.split('|');FLT={k:'inc',lv:'',st:'',dept:'',q:t.slice(1).join('|'),cell:null};location.hash='issues';return}
  const ak=e.target.closest('a[data-k]');if(ak){FLT={k:ak.dataset.k,lv:'',st:'act',dept:'',q:'',cell:null}}
  const c=e.target.closest('[data-cell]');if(c){FLT={k:'env',lv:'',st:'act',dept:'',q:'',cell:c.dataset.cell.split(',').map(Number)};location.hash='issues';return}
  const ck=e.target.closest('[data-ck]');if(ck){const i=+ck.dataset.ck;CK[i]=ck.dataset.r;if(ck.dataset.r==='ng'){FM.cat=S.check[i][0];FM.ph='ไม่ผ่าน: '+S.check[i][1]}route();if(ck.dataset.r==='ng'){$('#fmcard').scrollIntoView({behavior:'smooth'});$('#fdesc').focus({preventScroll:true})}return}
