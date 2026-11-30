@@ -1,0 +1,577 @@
+/**
+ * Risk Round — ENV Round + รายงานความเสี่ยง 3P Safety · โรงพยาบาลร้องกวาง
+ * อ้างอิง: มาตรฐานโรงพยาบาลและบริการสุขภาพ ฉบับที่ 6 (สรพ.) II-1.2 ระบบบริหารความเสี่ยง, II-3 สิ่งแวดล้อมในการดูแลผู้ป่วย/ผู้รับผลงาน
+ *         และ Thailand 3P Safety Goals 2024 (Patient / Personnel / People)
+ * Google Apps Script backend (API + เสิร์ฟหน้าเว็บ)
+ *
+ * วิธีติดตั้ง
+ * 1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script
+ * 2) วางไฟล์ Code.gs และสร้างไฟล์ HTML ชื่อ Index แล้ววาง Index.html
+ * 3) รันฟังก์ชัน setup (อนุญาตสิทธิ์) — สร้างชีตทั้งหมด + ใส่บัญชีที่รันเป็น admin
+ *    (อัปเกรดจาก v1.0 ก็รัน setup ซ้ำได้ ชีตเดิมไม่ถูกลบ)
+ * 4) Deploy → Web app · Execute as: Me · Who has access: Anyone
+ *    (แก้โค้ดแล้วให้ Manage deployments → Edit → New version)
+ * 5) ถ้าวางหน้าเว็บบน GitHub Pages ใส่ URL /exec ใน GAS_URL ของ Index.html
+ * 6) (ไม่บังคับ) ใส่ TG_BOT_TOKEN / TG_CHAT_ID / DIGEST_EMAIL ในชีต Config แล้วรัน installTriggers
+ *
+ * บทบาท (ช่อง role ใส่ได้หลายค่า คั่นด้วย , เช่น inspector,unit)
+ *  admin     ทำได้ทุกอย่าง
+ *  inspector ทีม ENV — บันทึก/ประเมิน/ปิดเรื่อง ENV
+ *  rm        ทีมบริหารความเสี่ยง — เห็นรายงานความเสี่ยงทุกหน่วย ปรับระดับ RCA HRMS ปิดเรื่อง
+ *  unit      กรรมการความเสี่ยงหน่วยงาน — รายงาน/ติดตามความเสี่ยง 3P ของหน่วยงานตน (unit = ชื่อหน่วยงาน)
+ *  owner     ผู้รับผิดชอบแก้ไข ENV (unit = ชื่อผู้รับผิดชอบ/หน่วยงาน)
+ *  viewer    ผู้บริหาร/กกบ. — ดูภาพรวม (ไม่เห็น HN และชื่อผู้รายงาน)
+ */
+
+const VERSION = 'v1.1.1';
+const TZ = 'Asia/Bangkok';
+const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes' };
+const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
+  'level', 'levelName', 'owner', 'cost', 'status', 'due', 'closedDate', 'verify', 'rep', 'action',
+  'photoUrl', 'photoAfterUrl', 'createdBy', 'updatedAt'];
+const ICOLS = ['id', 'createdAt', 'eventDate', 'eventTime', 'unit', 'reportUnit', 'grp', 'type', 'title', 'desc', 'hn',
+  'sev', 'sentinel', 'level', 'levelName', 'immediate', 'status', 'due', 'closedDate', 'summary', 'rca', 'hrms',
+  'rep', 'reporter', 'reporterEmail', 'anon', 'updatedAt'];
+const LEVELS = [
+  { k: 4, n: 'สูงมาก', min: 17, days: 1 },
+  { k: 3, n: 'สูง', min: 10, days: 7 },
+  { k: 2, n: 'ปานกลาง', min: 5, days: 30 },
+  { k: 1, n: 'ต่ำ', min: 1, days: 90 }];
+const LVK = { 4: LEVELS[0], 3: LEVELS[1], 2: LEVELS[2], 1: LEVELS[3] };
+/* ความรุนแรง → ระดับ: Patient ใช้ A–I · Personnel/People ใช้ 1–5 · และกำหนดทบทวน (วัน) */
+const SEVK = { A: 1, B: 1, C: 2, D: 2, E: 3, F: 3, G: 4, H: 4, I: 4, '1': 1, '2': 2, '3': 3, '4': 4, '5': 4 };
+const P3 = ['Patient', 'Personnel', 'People'];
+const sevOk_ = (grp, sev) => grp === 'Patient' ? /^[A-I]$/.test(sev) : /^[1-5]$/.test(sev);
+const CLIN_DAYS = { 4: 7, 3: 14, 2: 30, 1: 30 };
+const NEXT = { open: 'doing', doing: 'verify', verify: 'closed' };
+const ST = { open: 'รอดำเนินการ', doing: 'กำลังแก้ไข', verify: 'รอตรวจยืนยัน', closed: 'ปิดแล้ว' };
+const STC = { open: 'รอทบทวน', doing: 'กำลังทบทวน/แก้ไข', verify: 'รอสรุปปิด', closed: 'ปิดแล้ว' };
+const TOKEN_DAYS = 30;
+
+/* ---------------- Web entry ---------------- */
+function doGet() {
+  try {
+    return HtmlService.createHtmlOutputFromFile('Index')
+      .setTitle('Risk Round รพ.ร้องกวาง')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  } catch (e) {
+    return ContentService.createTextOutput('Risk Round API ' + VERSION).setMimeType(ContentService.MimeType.TEXT);
+  }
+}
+function doPost(e) {
+  let req = {};
+  try { req = JSON.parse(e.postData.contents); } catch (err) { }
+  return ContentService.createTextOutput(JSON.stringify(handle_(req))).setMimeType(ContentService.MimeType.JSON);
+}
+function api(req) { return handle_(req || {}); }
+
+function handle_(req) {
+  try {
+    const a = req.action;
+    if (a === 'version') return ok_({ version: VERSION });
+    if (a === 'requestOtp') return ok_(requestOtp_(req.email));
+    if (a === 'verifyOtp') return ok_(verifyOtp_(req.email, req.code));
+    const u = auth_(req.token);
+    switch (a) {
+      case 'bootstrap': return ok_(bootstrap_(u));
+      case 'actions': return ok_(getActions_(u, req.id));
+      case 'logout': PropertiesService.getScriptProperties().deleteProperty('tk_' + req.token); return ok_(true);
+      // ENV
+      case 'saveFinding': need_(u, ['admin', 'inspector']); return ok_(saveFinding_(u, req.f || {}));
+      case 'advance': return ok_(advance_(u, req.id, req.note, req.photo));
+      case 'note': return ok_(addNote_(u, req.id, req.note));
+      case 'rescore': need_(u, ['admin', 'inspector']); return ok_(rescore_(u, req.id, req.L, req.S, req.life));
+      case 'reopen': need_(u, ['admin', 'inspector']); return ok_(reopen_(u, req.id, req.note));
+      // Clinical
+      case 'saveIncident': need_(u, ['admin', 'rm', 'unit']); return ok_(saveIncident_(u, req.f || {}));
+      case 'incAdvance': return ok_(incAdvance_(u, req.id, req.note));
+      case 'incNote': return ok_(incNote_(u, req.id, req.note));
+      case 'incRegrade': need_(u, ['admin', 'rm']); return ok_(incRegrade_(u, req.id, req.sev, req.sentinel));
+      case 'incRca': need_(u, ['admin', 'rm']); return ok_(incSet_(u, req.id, 'rca', req.value));
+      case 'incHrms': need_(u, ['admin', 'rm']); return ok_(incSet_(u, req.id, 'hrms', req.value));
+      case 'incReopen': need_(u, ['admin', 'rm']); return ok_(incReopen_(u, req.id));
+    }
+    throw new Error('ไม่รู้จักคำสั่ง ' + a);
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+const ok_ = d => ({ ok: true, data: d });
+
+/* ---------------- Setup ---------------- */
+function setup() {
+  const ss = SpreadsheetApp.getActive();
+  const f = mk_(ss, SH.F, FCOLS); f.getRange(1, 1, f.getMaxRows(), FCOLS.length).setNumberFormat('@');
+  const inc = mk_(ss, SH.I, ICOLS); inc.getRange(1, 1, inc.getMaxRows(), ICOLS.length).setNumberFormat('@');
+  const a = mk_(ss, SH.A, ['ts', 'id', 'by', 'type', 'text']); a.getRange(1, 1, a.getMaxRows(), 5).setNumberFormat('@');
+  const u = mk_(ss, SH.U, ['email', 'name', 'role', 'unit', 'active']);
+  if (u.getLastRow() === 1) u.appendRow([Session.getEffectiveUser().getEmail(), 'ผู้ดูแลระบบ', 'admin', 'ENV', 'TRUE']);
+  u.getRange('G1').setValue('role (หลายค่าคั่นด้วย ,): admin | inspector = ทีม ENV | rm = ทีมบริหารความเสี่ยง | unit = กรรมการความเสี่ยงหน่วยงาน (ช่อง unit = ชื่อหน่วยงานให้ตรงชีต Lists) | owner = ผู้รับผิดชอบแก้ไข ENV | viewer = ผู้บริหาร/กกบ.');
+  const c = mk_(ss, SH.C, ['key', 'value', 'note']);
+  if (c.getLastRow() === 1) {
+    c.getRange(2, 1, 5, 3).setValues([
+      ['PHOTO_FOLDER_ID', '', 'เว้นว่าง = สร้างโฟลเดอร์ "ENV Round Photos" อัตโนมัติ'],
+      ['TG_BOT_TOKEN', '', 'Telegram bot token (ไม่บังคับ)'],
+      ['TG_CHAT_ID', '', 'Telegram chat/group id ที่รับแจ้งเตือน'],
+      ['DIGEST_EMAIL', '', 'อีเมลรับสรุปประจำวัน (คั่นด้วย ,)'],
+      ['WEB_URL', '', 'URL หน้าเว็บ (ใส่ในข้อความแจ้งเตือน)']]);
+  }
+  const l = mk_(ss, SH.L, ['depts', 'categories', 'owners']);
+  if (l.getLastRow() === 1) {
+    const depts = ['OPD', 'ER', 'IPD ชาย', 'IPD หญิง', 'ห้องคลอด (LR)', 'ห้องผ่าตัด (OR)', 'ชันสูตร (Lab)', 'รังสีวิทยา', 'เภสัชกรรม', 'ทันตกรรม', 'จ่ายกลาง', 'โภชนาการ/โรงครัว', 'ซักฟอก', 'แพทย์แผนไทย', 'กายภาพบำบัด', 'NCD/คลินิกพิเศษ', 'อาคารสำนักงาน/บริหาร', 'พื้นที่ภายนอกอาคาร'];
+    const cats = ['อัคคีภัย', 'ไฟฟ้า', 'อาคารสถานที่', 'ก๊าซทางการแพทย์', 'น้ำ/สุขาภิบาล', 'ขยะ/ของเสีย', 'สารเคมี', 'IC/ความสะอาด', 'ป้องกันพลัดตก', 'เครื่องมือ/อุปกรณ์', 'ความปลอดภัย/รปภ.', 'อาชีวอนามัย'];
+    const owners = ['งานซ่อมบำรุง', 'หน่วยงานเจ้าของพื้นที่', 'งานสุขาภิบาล/ENV', 'IC', 'ศูนย์เครื่องมือแพทย์', 'พัสดุ', 'รปภ.'];
+    const n = Math.max(depts.length, cats.length, owners.length), rows = [];
+    for (let i = 0; i < n; i++) rows.push([depts[i] || '', cats[i] || '', owners[i] || '']);
+    l.getRange(2, 1, n, 3).setValues(rows);
+  }
+  const k = mk_(ss, SH.K, ['category', 'question', 'active']);
+  if (k.getLastRow() === 1) {
+    const q = [
+      ['อัคคีภัย', 'ถังดับเพลิงแรงดันปกติ เข้าถึงได้ มีป้าย'], ['อัคคีภัย', 'ทางหนีไฟโล่ง ป้ายทางออกฉุกเฉินไฟติด'],
+      ['ไฟฟ้า', 'ไม่มีปลั๊กพ่วงต่อทอด/สายไฟชำรุด'], ['ไฟฟ้า', 'ตู้ไฟล็อก หน้าตู้โล่ง 1 เมตร'],
+      ['อาคารสถานที่', 'พื้น ผนัง ฝ้า ไม่ชำรุด/รั่วซึม'],
+      ['ก๊าซทางการแพทย์', 'ถังก๊าซยึดโซ่ แยกถังเต็ม/ถังเปล่า'],
+      ['น้ำ/สุขาภิบาล', 'ระบบน้ำใช้/น้ำทิ้งไม่รั่ว ไม่อุดตัน'],
+      ['ขยะ/ของเสีย', 'แยกขยะถูกประเภท ถังติดเชื้อมีฝา'], ['ขยะ/ของเสีย', 'กล่องทิ้งเข็มไม่เกิน 3/4'],
+      ['สารเคมี', 'สารเคมีมีฉลาก มี SDS เก็บแยก'],
+      ['IC/ความสะอาด', 'จุดล้างมือพร้อมใช้ ตู้เย็นยาไม่มีอาหาร'],
+      ['ป้องกันพลัดตก', 'ห้องน้ำมีราวจับมั่นคง พื้นไม่ลื่น ออดเรียกใช้ได้'],
+      ['เครื่องมือ/อุปกรณ์', 'รถ emergency ตรวจเช็คครบ สติกเกอร์สอบเทียบไม่หมดอายุ'],
+      ['ความปลอดภัย/รปภ.', 'CCTV ใช้งานได้ ประตูควบคุมการเข้าออก'],
+      ['อาชีวอนามัย', 'แสงสว่าง/อุปกรณ์ทำงานเหมาะสม']].map(r => r.concat('TRUE'));
+    k.getRange(2, 1, q.length, 3).setValues(q);
+  }
+  const t = mk_(ss, SH.T, ['group', 'code', 'title', 'active']);
+  if (t.getLastRow() === 1) {
+    /* Thailand 3P Safety Goals 2024 (สรพ.) — แก้ชื่อ/เพิ่มหัวข้อย่อยได้ในชีต ClinTypes */
+    const g = {
+      Patient: [['S1', 'Safe Surgery and Invasive Procedure'], ['S2', 'Safe Anesthesia'], ['S3', 'Safe Operating Room'],
+        ['I1', 'Hand Hygiene'], ['I2', 'Prevention of Healthcare Associated Infection'], ['I3', 'Isolation Precautions'], ['I4', 'Prevention and Control Spread of MDRO'],
+        ['M1', 'Safe from Adverse Drug Events (ADE)'], ['M2', 'Safe from Medication Error'], ['M3', 'Medication Reconciliation'], ['M4', 'Rational Drug Use (RDU)'], ['M5', 'Blood Transfusion Safety'],
+        ['P1', 'Patient Identification'], ['P2', 'Communication'], ['P3', 'Reduction of Diagnostic Errors'], ['P4', 'Preventing Common Complications'], ['P5', 'Pain Management'], ['P6', 'Refer and Transfer Safety'],
+        ['L1', 'Catheter, Tubing Connection, and Infusion Pump'], ['L2', 'Right and Accurate Laboratory Results'],
+        ['E1', 'Response to the Deteriorating Patient'], ['E2', 'Medical Emergency'], ['E3', 'Maternal & Neonatal Morbidity'], ['E4', 'ER Safety']],
+      Personnel: [['S1', 'Security and Privacy of Information'], ['S2', 'Social Media and Communication Professionalism'],
+        ['I1', 'Fundamental of Infection Control and Prevention for Workforce'], ['I2', 'Specific Infection Control and Prevention for Workforce'],
+        ['M1', 'Mental Health'], ['M2', 'Mediation'],
+        ['P1', 'Fundamental Guideline for Prevention of Work-Related Disorder'], ['P2', 'Specific Guideline for Prevention of Work-Related Disorder'], ['P3', 'Fitness for Work or Duty Health Assessment'],
+        ['L1', 'Ambulance and Referral Safety'], ['L2', 'Legal Issues'],
+        ['E1', 'Safe Physical Environment'], ['E2', 'Working Conditions'], ['E3', 'Workplace Violence']],
+      People: [['S1', 'Social Responsibility'], ['S2', 'Environment Protection'], ['S3', 'Surveillance of Diseases and Health Hazard'], ['S4', 'Community Empowerment for Strengthen Healthcare Systems'],
+        ['I1', 'Information Privacy and Security'], ['I2', 'Medical Record Safety and Security'], ['I3', 'Information Visualization, Dissemination and Alert System'],
+        ['M1', 'Medication Safety (RDU and Tele Pharmacy)'], ['M2', 'Healthy Food and Product Safety'],
+        ['P1', 'Strategy and Plan of Action on Health Promotion'], ['P2', 'Promotion of Health in Hospital and Community'], ['P3', 'Process to Improve People Safety'],
+        ['L1', 'Compliances of the Legislation/Regulations and Rules'],
+        ['E1', 'Emergency Preparedness for any Disasters'], ['E2', 'Enhancement of Pre-hospital Emergency Medical Service']]
+    };
+    const rows = [];
+    P3.forEach(k2 => g[k2].forEach(x => rows.push([k2, x[0], x[1], 'TRUE'])));
+    t.getRange(2, 1, rows.length, 4).setValues(rows);
+  }
+  const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('ชีต1');
+  if (s1 && ss.getSheets().length > 1 && s1.getLastRow() === 0) ss.deleteSheet(s1);
+  return 'setup เสร็จ ' + VERSION;
+}
+function mk_(ss, name, header) {
+  let s = ss.getSheetByName(name);
+  if (!s) s = ss.insertSheet(name);
+  if (s.getLastRow() === 0) {
+    s.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold').setBackground('#0b5d55').setFontColor('#ffffff');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+
+/* ---------------- Helpers ---------------- */
+const sh_ = n => SpreadsheetApp.getActive().getSheetByName(n);
+const today_ = () => Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+const now_ = () => Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+function addDays_(s, n) {
+  const p = s.split('-').map(Number);
+  return Utilities.formatDate(new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)), 'UTC', 'yyyy-MM-dd');
+}
+function diffDays_(a, b) {
+  const pa = a.split('-').map(Number), pb = b.split('-').map(Number);
+  return Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 864e5);
+}
+const isDate_ = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+/** ตัดความยาวข้อความจากผู้ใช้ */
+const clip_ = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+/** กันสูตรใน Google Sheet (formula injection) — ข้อความที่ขึ้นต้นด้วย = + - @ ให้เติมช่องว่างนำหน้า จึงไม่ถูกตีความเป็นสูตร */
+const cell_ = v => { v = v == null ? '' : String(v); return /^[=+\-@\t\r]/.test(v) ? ' ' + v : v; };
+const MAX_PHOTO = 4 * 1024 * 1024;
+function levelOf_(L, S, life) { return life ? LEVELS[0] : LEVELS.find(l => L * S >= l.min); }
+function clinLevel_(sev, sentinel) { return sentinel ? LVK[4] : LVK[SEVK[sev] || 1]; }
+const truthy_ = v => ['true', '1', 'y', 'yes', 'ใช่'].indexOf(String(v).trim().toLowerCase()) >= 0;
+function fyPrefix_(pre, date) {
+  const p = date.split('-').map(Number);
+  return pre + '-' + String((p[1] >= 10 ? p[0] + 1 : p[0]) + 543).slice(2) + '-';
+}
+
+function rows_(name) {
+  const v = sh_(name).getDataRange().getDisplayValues();
+  const h = v.shift();
+  return v.filter(r => r[0] !== '').map(r => { const o = {}; h.forEach((k, i) => { if (k) o[k] = r[i]; }); return o; });
+}
+function config_() { const o = {}; rows_(SH.C).forEach(r => o[r.key] = r.value); return o; }
+function lists_() {
+  const v = sh_(SH.L).getDataRange().getDisplayValues(); v.shift();
+  const col = i => v.map(r => r[i]).filter(x => x && String(x).trim());
+  return { depts: col(0), cats: col(1), owners: col(2) };
+}
+const TBL = { F: { sh: SH.F, cols: FCOLS }, I: { sh: SH.I, cols: ICOLS } };
+const tblOf_ = id => String(id).indexOf('CLN-') === 0 ? TBL.I : TBL.F;
+function getRaw_(id) {
+  const t = tblOf_(id), s = sh_(t.sh);
+  const r = s.getRange('A:A').createTextFinder(String(id)).matchEntireCell(true).findNext();
+  if (!r) throw new Error('ไม่พบรายการ ' + id);
+  const v = s.getRange(r.getRow(), 1, 1, t.cols.length).getDisplayValues()[0];
+  const o = {}; t.cols.forEach((k, i) => o[k] = v[i]);
+  return { row: r.getRow(), o };
+}
+function writeRow_(o, row) {
+  const t = tblOf_(o.id), s = sh_(t.sh);
+  const vals = [t.cols.map(k => cell_(o[k]))];
+  if (!row) row = s.getLastRow() + 1;
+  s.getRange(row, 1, 1, t.cols.length).setNumberFormat('@').setValues(vals);
+  return row;
+}
+function log_(id, u, type, text) { sh_(SH.A).appendRow([now_(), id, u.name || u.email, type, clip_(text, 2000)].map(cell_)); }
+
+/* ---------------- Auth (Gmail OTP) ---------------- */
+function findUser_(email) {
+  email = String(email || '').trim().toLowerCase();
+  const u = rows_(SH.U).find(r => String(r.email).trim().toLowerCase() === email);
+  if (!u || (u.active !== '' && !truthy_(u.active))) return null;
+  const roles = String(u.role || 'viewer').toLowerCase().split(/[,\s]+/).filter(Boolean);
+  return { email, name: u.name || email, roles, role: roles[0], unit: String(u.unit || '').trim() };
+}
+function requestOtp_(email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 120) throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+  const c = CacheService.getScriptCache();
+  if (c.get('otpwait_' + email)) throw new Error('ขอรหัสใหม่ได้ทุก 60 วินาที');
+  c.put('otpwait_' + email, '1', 60);
+  /* ตอบเหมือนกันทุกกรณี เพื่อไม่ให้ใช้ตรวจว่าอีเมลใดมีสิทธิ์ (email enumeration) */
+  if (!findUser_(email)) return { sent: true };
+  const dayKey = 'otpday_' + email + '_' + today_(), sentToday = Number(c.get(dayKey) || 0);
+  if (sentToday >= 10) throw new Error('ขอรหัสเกินจำนวนที่กำหนดต่อวัน กรุณาลองใหม่พรุ่งนี้');
+  c.put(dayKey, String(sentToday + 1), 21600);
+  /* สุ่มจาก UUID (สุ่มเชิงรหัสลับ) แทน Math.random */
+  const hex = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^0-9a-f]/gi, '');
+  const code = String(parseInt(hex.slice(0, 12), 16) % 1000000).padStart(6, '0');
+  c.put('otp_' + email, code, 600); c.put('otpn_' + email, '0', 600);
+  MailApp.sendEmail({
+    to: email, subject: 'รหัสเข้าระบบ Risk Round: ' + code,
+    htmlBody: '<div style="font-family:sans-serif;font-size:16px">รหัสเข้าระบบ Risk Round รพ.ร้องกวาง<br><b style="font-size:28px;letter-spacing:4px">' + code + '</b><br>ใช้ได้ภายใน 10 นาที</div>'
+  });
+  return { sent: true };
+}
+function verifyOtp_(email, code) {
+  email = String(email || '').trim().toLowerCase();
+  const c = CacheService.getScriptCache();
+  const real = c.get('otp_' + email);
+  if (!real) throw new Error('รหัสหมดอายุ กรุณาขอรหัสใหม่');
+  const n = Number(c.get('otpn_' + email) || 0) + 1;
+  if (n > 5) { c.remove('otp_' + email); throw new Error('ใส่รหัสผิดเกิน 5 ครั้ง กรุณาขอรหัสใหม่'); }
+  c.put('otpn_' + email, String(n), 600);
+  if (String(code).trim() !== real) throw new Error('รหัสไม่ถูกต้อง');
+  c.remove('otp_' + email);
+  if (!findUser_(email)) throw new Error('อีเมลนี้ไม่มีสิทธิ์ใช้งาน');
+  const token = Utilities.getUuid(), p = PropertiesService.getScriptProperties();
+  p.setProperty('tk_' + token, JSON.stringify({ email, exp: Date.now() + TOKEN_DAYS * 864e5 }));
+  cleanTokens_(p);
+  return { token, user: findUser_(email) };
+}
+function auth_(token) {
+  if (!token) throw new Error('AUTH');
+  const p = PropertiesService.getScriptProperties(), raw = p.getProperty('tk_' + token);
+  if (!raw) throw new Error('AUTH');
+  const t = JSON.parse(raw);
+  if (t.exp < Date.now()) { p.deleteProperty('tk_' + token); throw new Error('AUTH'); }
+  const u = findUser_(t.email);
+  if (!u) throw new Error('AUTH');
+  return u;
+}
+function cleanTokens_(p) {
+  const all = p.getProperties(), now = Date.now();
+  Object.keys(all).forEach(k => {
+    if (k.indexOf('tk_') !== 0) return;
+    try { if (JSON.parse(all[k]).exp < now) p.deleteProperty(k); } catch (e) { p.deleteProperty(k); }
+  });
+}
+const has_ = (u, roles) => roles.some(r => u.roles.indexOf(r) >= 0);
+function need_(u, roles) { if (!has_(u, roles)) throw new Error('ไม่มีสิทธิ์ทำรายการนี้'); }
+
+/* ---------------- Bootstrap ---------------- */
+function bootstrap_(u) {
+  const check = rows_(SH.K).filter(r => r.active === '' || truthy_(r.active)).map(r => [r.category, r.question]);
+  const ctypes = rows_(SH.T).filter(r => r.active === '' || truthy_(r.active)).map(r => [r.group, r.code + ': ' + r.title]);
+  const incidents = rows_(SH.I).filter(o => canSeeInc_(u, o)).map(o => incClient_(u, o));
+  return { version: VERSION, user: u, lists: lists_(), check, ctypes, findings: rows_(SH.F).map(toClient_), incidents, today: today_() };
+}
+
+/* ================= ENV ================= */
+function toClient_(o) {
+  return {
+    id: o.id, date: o.date, dept: o.dept, team: o.team, cat: o.cat, desc: o.desc, loc: o.loc,
+    L: Number(o.L) || 1, S: Number(o.S) || 1, life: truthy_(o.life), owner: o.owner, cost: Number(o.cost) || 0,
+    status: o.status || 'open', due: o.due, closed: o.closedDate || '', verify: o.verify || '', rep: truthy_(o.rep),
+    action: o.action || '', photo: o.photoUrl || '', photoAfter: o.photoAfterUrl || '', createdBy: o.createdBy, updatedAt: o.updatedAt
+  };
+}
+function canWork_(u, o) {
+  if (has_(u, ['admin', 'inspector'])) return true;
+  if (!has_(u, ['owner'])) return false;
+  return u.unit === o.owner || (o.owner === 'หน่วยงานเจ้าของพื้นที่' && u.unit === o.dept);
+}
+function saveFinding_(u, f) {
+  const L = Math.round(Number(f.L)), S = Math.round(Number(f.S));
+  if (!(L >= 1 && L <= 5 && S >= 1 && S <= 5)) throw new Error('คะแนน L/S ต้องอยู่ระหว่าง 1–5');
+  const desc = clip_(f.desc, 2000);
+  if (!desc) throw new Error('กรุณาระบุสิ่งที่พบ');
+  const date = isDate_(f.date) && f.date <= today_() ? f.date : today_();
+  const ls = lists_();
+  if (ls.depts.indexOf(f.dept) < 0) throw new Error('หน่วยงานไม่อยู่ในรายชื่อ');
+  if (ls.cats.indexOf(f.cat) < 0) throw new Error('หมวดไม่อยู่ในรายชื่อ');
+  if (ls.owners.indexOf(f.owner) < 0) throw new Error('ผู้รับผิดชอบไม่อยู่ในรายชื่อ');
+  if (f.photo && String(f.photo).length > MAX_PHOTO) throw new Error('รูปใหญ่เกินไป');
+  const life = !!f.life, lv = levelOf_(L, S, life);
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const all = rows_(SH.F), pre = fyPrefix_('ENV', date);
+    const max = all.filter(r => r.id.indexOf(pre) === 0).reduce((m, r) => Math.max(m, Number(r.id.slice(pre.length)) || 0), 0);
+    const id = pre + String(max + 1).padStart(4, '0');
+    const rep = all.some(r => r.dept === f.dept && r.cat === f.cat && isDate_(r.date) && diffDays_(r.date, date) >= 0 && diffDays_(r.date, date) <= 120);
+    const o = {
+      id, createdAt: now_(), date, dept: f.dept, team: clip_(f.team, 100), cat: f.cat,
+      desc, loc: clip_(f.loc, 200), L, S, score: L * S, life: life ? 'TRUE' : 'FALSE', level: lv.k, levelName: lv.n,
+      owner: f.owner, cost: Math.min(Number(String(f.cost || '').replace(/[^\d.]/g, '')) || 0, 1e9), status: 'open',
+      due: addDays_(date, lv.days), closedDate: '', verify: '', rep: rep ? 'TRUE' : 'FALSE', action: clip_(f.action, 1000),
+      photoUrl: f.photo ? savePhoto_(f.photo, id + '_before') : '', photoAfterUrl: '', createdBy: u.name || u.email, updatedAt: now_()
+    };
+    writeRow_(o, 0);
+    log_(id, u, 'create', 'บันทึกโดยทีม ' + o.team);
+    if (lv.k === 4) notify_('🔴 ENV ความเสี่ยงสูงมาก ' + id + '\n' + o.dept + ' · ' + o.cat + '\n' + desc + '\nผู้รับผิดชอบ: ' + o.owner + '\nกำหนด: ภายใน 24 ชม.');
+    return toClient_(o);
+  } finally { lock.releaseLock(); }
+}
+function advance_(u, id, note, photo) {
+  const { row, o } = getRaw_(id);
+  if (!canWork_(u, o)) throw new Error('ไม่มีสิทธิ์แก้ไขรายการนี้');
+  const next = NEXT[o.status];
+  if (!next) throw new Error('รายการนี้ปิดแล้ว');
+  note = clip_(note, 2000);
+  if (photo && String(photo).length > MAX_PHOTO) throw new Error('รูปใหญ่เกินไป');
+  if (next === 'closed') {
+    need_(u, ['admin', 'inspector']);
+    if (!note) throw new Error('กรุณาใส่ผลตรวจยืนยันก่อนปิดเรื่อง');
+    o.verify = note; o.closedDate = today_();
+  } else if (note) log_(id, u, 'note', note);
+  if (photo) o.photoAfterUrl = savePhoto_(photo, id + '_after');
+  o.status = next; o.updatedAt = now_();
+  writeRow_(o, row);
+  log_(id, u, 'status', 'สถานะ → ' + ST[next] + (next === 'closed' ? ' · ' + note : ''));
+  return toClient_(o);
+}
+function addNote_(u, id, note) {
+  const { o } = getRaw_(id);
+  if (!canWork_(u, o)) throw new Error('ไม่มีสิทธิ์แก้ไขรายการนี้');
+  note = clip_(note, 2000);
+  if (!note) throw new Error('กรุณาพิมพ์ข้อความ');
+  log_(id, u, 'note', note);
+  return toClient_(o);
+}
+function rescore_(u, id, L, S, life) {
+  const { row, o } = getRaw_(id);
+  L = Math.round(Number(L)); S = Math.round(Number(S));
+  if (!(L >= 1 && L <= 5 && S >= 1 && S <= 5)) throw new Error('คะแนน L/S ต้องอยู่ระหว่าง 1–5');
+  const old = o.levelName, lv = levelOf_(L, S, !!life);
+  Object.assign(o, { L, S, score: L * S, life: life ? 'TRUE' : 'FALSE', level: lv.k, levelName: lv.n, due: addDays_(o.date, lv.days), updatedAt: now_() });
+  writeRow_(o, row);
+  log_(id, u, 'rescore', 'ประเมินใหม่ L' + L + '×S' + S + ' (' + old + ' → ' + lv.n + ')');
+  if (lv.k === 4 && old !== 'สูงมาก') notify_('🔴 ENV ปรับเป็นความเสี่ยงสูงมาก ' + id + '\n' + o.dept + ' · ' + o.desc);
+  return toClient_(o);
+}
+function reopen_(u, id, note) {
+  const { row, o } = getRaw_(id);
+  Object.assign(o, { status: 'open', closedDate: '', verify: '', updatedAt: now_() });
+  writeRow_(o, row);
+  log_(id, u, 'reopen', 'เปิดเรื่องใหม่' + (note ? ' · ' + clip_(note, 500) : ''));
+  return toClient_(o);
+}
+
+/* ================= Clinical incidents ================= */
+function canSeeInc_(u, o) {
+  if (has_(u, ['admin', 'rm', 'viewer'])) return true;
+  return has_(u, ['unit']) && !!u.unit && (o.unit === u.unit || o.reportUnit === u.unit);
+}
+function canWorkInc_(u, o) {
+  if (has_(u, ['admin', 'rm'])) return true;
+  return has_(u, ['unit']) && !!u.unit && (o.unit === u.unit || o.reportUnit === u.unit);
+}
+/** viewer เห็นภาพรวมแต่ไม่เห็น HN/ชื่อผู้รายงาน */
+function incClient_(u, o) {
+  const full = has_(u, ['admin', 'rm']) || canWorkInc_(u, o);
+  return {
+    id: o.id, eventDate: o.eventDate, eventTime: o.eventTime, unit: o.unit, reportUnit: o.reportUnit, grp: o.grp, type: o.type, title: o.title,
+    desc: o.desc, hn: full ? o.hn : '', sev: o.sev, sentinel: truthy_(o.sentinel), immediate: o.immediate,
+    status: o.status || 'open', due: o.due, closed: o.closedDate || '', summary: o.summary || '', rca: o.rca || '', hrms: o.hrms || '',
+    rep: truthy_(o.rep), reporter: truthy_(o.anon) ? 'ไม่ระบุตัวตน' : (full ? o.reporter : ''), anon: truthy_(o.anon),
+    createdAt: o.createdAt, updatedAt: o.updatedAt
+  };
+}
+function saveIncident_(u, f) {
+  const grp = String(f.grp || '');
+  if (P3.indexOf(grp) < 0) throw new Error('กรุณาเลือกกลุ่ม 3P (Patient / Personnel / People)');
+  const sev = String(f.sev || '').toUpperCase();
+  if (!sevOk_(grp, sev)) throw new Error(grp === 'Patient' ? 'กรุณาเลือกระดับความรุนแรง A–I' : 'กรุณาเลือกระดับความรุนแรง 1–5');
+  const type = clip_(f.type, 150), desc = clip_(f.desc, 3000), title = clip_(f.title, 120);
+  if (!type) throw new Error('กรุณาเลือกเป้าหมายความปลอดภัย (3P Safety Goal)');
+  if (!title) throw new Error('กรุณาระบุชื่อเหตุการณ์สั้น ๆ');
+  const goalOk = rows_(SH.T).some(r => r.group === grp && (r.code + ': ' + r.title) === type);
+  if (!goalOk) throw new Error('เป้าหมายความปลอดภัยไม่อยู่ในรายการ');
+  if (!desc) throw new Error('กรุณาเล่าเหตุการณ์');
+  const eventDate = isDate_(f.eventDate) ? f.eventDate : today_();
+  if (eventDate > today_()) throw new Error('วันที่เกิดเหตุต้องไม่เกินวันนี้');
+  const unit = clip_(f.unit || u.unit, 100);
+  if (lists_().depts.indexOf(unit) < 0) throw new Error('กรุณาเลือกหน่วยงานที่เกิดเหตุจากรายชื่อ');
+  const sentinel = !!f.sentinel, lv = clinLevel_(sev, sentinel), anon = !!f.anon;
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const all = rows_(SH.I), pre = fyPrefix_('CLN', eventDate);
+    const max = all.filter(r => r.id.indexOf(pre) === 0).reduce((m, r) => Math.max(m, Number(r.id.slice(pre.length)) || 0), 0);
+    const id = pre + String(max + 1).padStart(4, '0');
+    const rep = all.some(r => r.unit === unit && r.type === type && isDate_(r.eventDate) && diffDays_(r.eventDate, eventDate) >= 0 && diffDays_(r.eventDate, eventDate) <= 90);
+    const o = {
+      id, createdAt: now_(), eventDate, eventTime: /^\d{2}:\d{2}$/.test(f.eventTime || '') ? f.eventTime : '', unit,
+      reportUnit: u.unit || unit, grp, type, title, desc,
+      hn: grp === 'Patient' ? String(f.hn || '').replace(/[^\w-]/g, '').slice(0, 20) : '', sev, sentinel: sentinel ? 'TRUE' : 'FALSE',
+      level: lv.k, levelName: lv.n, immediate: clip_(f.immediate, 1000), status: 'open',
+      due: addDays_(today_(), CLIN_DAYS[lv.k]), closedDate: '', summary: '', rca: lv.k >= 3 ? 'need' : '', hrms: '',
+      rep: rep ? 'TRUE' : 'FALSE', reporter: anon ? '' : (u.name || u.email), reporterEmail: anon ? '' : u.email,
+      anon: anon ? 'TRUE' : 'FALSE', updatedAt: now_()
+    };
+    writeRow_(o, 0);
+    log_(id, anon ? { name: 'ไม่ระบุตัวตน' } : u, 'create', 'รายงานความเสี่ยง ' + grp + ' ระดับ ' + sev + (sentinel ? ' (Sentinel)' : ''));
+    if (lv.k === 4) notify_('🔴 ความเสี่ยง ' + grp + ' ระดับ ' + sev + (sentinel ? ' · Sentinel event' : '') + ' ' + id +
+      '\nหน่วยงาน: ' + unit + '\nเป้าหมาย: ' + type + '\nต้องทบทวน RCA ภายใน ' + CLIN_DAYS[4] + ' วัน');
+    return incClient_(u, o);
+  } finally { lock.releaseLock(); }
+}
+function incAdvance_(u, id, note) {
+  const { row, o } = getRaw_(id);
+  if (!canWorkInc_(u, o)) throw new Error('ไม่มีสิทธิ์แก้ไขรายการนี้');
+  const next = NEXT[o.status];
+  if (!next) throw new Error('รายการนี้ปิดแล้ว');
+  note = clip_(note, 2000);
+  if (next === 'closed') {
+    need_(u, ['admin', 'rm']);
+    if (!note) throw new Error('กรุณาสรุปผลการทบทวน/มาตรการป้องกันก่อนปิดเรื่อง');
+    o.summary = note; o.closedDate = today_();
+    if (o.rca === 'need') o.rca = 'done';
+  } else if (note) log_(id, u, 'note', note);
+  o.status = next; o.updatedAt = now_();
+  writeRow_(o, row);
+  log_(id, u, 'status', 'สถานะ → ' + STC[next] + (next === 'closed' ? ' · ' + note : ''));
+  return incClient_(u, o);
+}
+function incNote_(u, id, note) {
+  const { o } = getRaw_(id);
+  if (!canWorkInc_(u, o)) throw new Error('ไม่มีสิทธิ์แก้ไขรายการนี้');
+  note = clip_(note, 2000);
+  if (!note) throw new Error('กรุณาพิมพ์ข้อความ');
+  log_(id, u, 'note', note);
+  return incClient_(u, o);
+}
+function incRegrade_(u, id, sev, sentinel) {
+  const { row, o } = getRaw_(id);
+  sev = String(sev || '').toUpperCase();
+  if (!sevOk_(o.grp, sev)) throw new Error(o.grp === 'Patient' ? 'ระดับต้องเป็น A–I' : 'ระดับต้องเป็น 1–5');
+  const oldSev = o.sev, oldLv = Number(o.level), lv = clinLevel_(sev, !!sentinel);
+  Object.assign(o, { sev, sentinel: sentinel ? 'TRUE' : 'FALSE', level: lv.k, levelName: lv.n, updatedAt: now_() });
+  if (lv.k >= 3 && !o.rca) o.rca = 'need';
+  if (lv.k !== oldLv) o.due = addDays_(String(o.createdAt).slice(0, 10), CLIN_DAYS[lv.k]);
+  writeRow_(o, row);
+  log_(id, u, 'regrade', 'ปรับระดับ ' + oldSev + ' → ' + sev + (sentinel ? ' (Sentinel)' : ''));
+  if (lv.k === 4 && oldLv !== 4) notify_('🔴 ปรับเป็นความเสี่ยง ' + o.grp + ' ระดับ ' + sev + ' ' + id + '\nหน่วยงาน: ' + o.unit + '\nเป้าหมาย: ' + o.type);
+  return incClient_(u, o);
+}
+function incSet_(u, id, field, value) {
+  const { row, o } = getRaw_(id);
+  let txt;
+  if (field === 'rca') {
+    if (['', 'need', 'done'].indexOf(value) < 0) throw new Error('ค่า RCA ไม่ถูกต้อง');
+    o.rca = value; txt = 'RCA: ' + ({ '': 'ไม่ต้องทำ', need: 'ต้องทำ', done: 'ทำแล้ว' })[value];
+  } else {
+    o.hrms = value ? today_() : ''; txt = value ? 'บันทึกส่ง HRMS แล้ว' : 'ยกเลิกสถานะส่ง HRMS';
+  }
+  o.updatedAt = now_();
+  writeRow_(o, row);
+  log_(id, u, field, txt);
+  return incClient_(u, o);
+}
+function incReopen_(u, id) {
+  const { row, o } = getRaw_(id);
+  Object.assign(o, { status: 'open', closedDate: '', updatedAt: now_() });
+  writeRow_(o, row);
+  log_(id, u, 'reopen', 'เปิดเรื่องใหม่');
+  return incClient_(u, o);
+}
+
+/* ---------------- Actions log ---------------- */
+function getActions_(u, id) {
+  if (tblOf_(id) === TBL.I) { const { o } = getRaw_(id); if (!canSeeInc_(u, o)) throw new Error('ไม่มีสิทธิ์ดูรายการนี้'); }
+  return rows_(SH.A).filter(r => r.id === id).map(r => ({ ts: r.ts, by: r.by, type: r.type, text: r.text }));
+}
+
+/* ---------------- Photos ---------------- */
+function photoFolder_() {
+  const cfg = config_();
+  if (cfg.PHOTO_FOLDER_ID) { try { return DriveApp.getFolderById(cfg.PHOTO_FOLDER_ID); } catch (e) { } }
+  const f = DriveApp.createFolder('ENV Round Photos');
+  const s = sh_(SH.C), r = s.getRange('A:A').createTextFinder('PHOTO_FOLDER_ID').matchEntireCell(true).findNext();
+  if (r) s.getRange(r.getRow(), 2).setValue(f.getId()); else s.appendRow(['PHOTO_FOLDER_ID', f.getId(), '']);
+  return f;
+}
+function savePhoto_(dataUrl, name) {
+  const m = String(dataUrl).match(/^data:(image\/[\w+.-]+);base64,(.+)$/);
+  if (!m) return '';
+  const file = photoFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], name + '.jpg'));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1000';
+}
+
+/* ---------------- Notify & digest ---------------- */
+function notify_(text) {
+  const cfg = config_();
+  if (!cfg.TG_BOT_TOKEN || !cfg.TG_CHAT_ID) return;
+  try {
+    UrlFetchApp.fetch('https://api.telegram.org/bot' + cfg.TG_BOT_TOKEN + '/sendMessage', {
+      method: 'post', payload: { chat_id: cfg.TG_CHAT_ID, text: text + (cfg.WEB_URL ? '\n' + cfg.WEB_URL : '') }, muteHttpExceptions: true
+    });
+  } catch (e) { console.warn('telegram', e); }
+}
+/** สรุปประจำวัน 07:00 — ENV: สูงมาก/เกินกำหนด · 3P: เฉพาะจำนวน (ไม่ส่งรายละเอียดผู้ป่วยออกนอกระบบ) */
+function dailyDigest() {
+  const t = today_();
+  const open = rows_(SH.F).map(toClient_).filter(f => f.status !== 'closed');
+  const vh = open.filter(f => levelOf_(f.L, f.S, f.life).k === 4), od = open.filter(f => f.due && f.due < t);
+  const inc = rows_(SH.I).filter(o => o.status !== 'closed');
+  const ih = inc.filter(o => Number(o.level) >= 3), iod = inc.filter(o => o.due && o.due < t);
+  const noHrms = rows_(SH.I).filter(o => Number(o.level) >= 3 && !o.hrms);
+  if (!vh.length && !od.length && !ih.length && !iod.length) return;
+  const line = f => '• ' + f.id + ' ' + f.dept + ' — ' + f.desc + ' (' + f.owner + ')';
+  const text = 'สรุป Risk Round ' + t +
+    '\n\nENV ค้าง ' + open.length + ' · สูงมาก ' + vh.length + ' · เกินกำหนด ' + od.length + '\n' + vh.concat(od.filter(f => vh.indexOf(f) < 0)).slice(0, 15).map(line).join('\n') +
+    '\n\nรายงานความเสี่ยง 3P ค้าง ' + inc.length + ' · ระดับสูงขึ้นไป ' + ih.length + ' · เกินกำหนดทบทวน ' + iod.length + ' · ระดับสูงขึ้นไปยังไม่ส่ง HRMS ' + noHrms.length;
+  notify_(text);
+  const cfg = config_();
+  if (cfg.DIGEST_EMAIL) MailApp.sendEmail(cfg.DIGEST_EMAIL, 'สรุป Risk Round ' + t, text + (cfg.WEB_URL ? '\n\n' + cfg.WEB_URL : ''));
+}
+function installTriggers() {
+  ScriptApp.getProjectTriggers().filter(tr => tr.getHandlerFunction() === 'dailyDigest').forEach(tr => ScriptApp.deleteTrigger(tr));
+  ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(7).inTimezone(TZ).create();
+  return 'ตั้งเวลาสรุปประจำวัน 07:00 แล้ว';
+}
