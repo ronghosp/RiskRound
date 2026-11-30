@@ -12,7 +12,8 @@
  * 4) Deploy → Web app · Execute as: Me · Who has access: Anyone
  *    (แก้โค้ดแล้วให้ Manage deployments → Edit → New version)
  * 5) ถ้าวางหน้าเว็บบน GitHub Pages ใส่ URL /exec ใน GAS_URL ของ Index.html
- * 6) (ไม่บังคับ) ใส่ TG_BOT_TOKEN / TG_CHAT_ID / DIGEST_EMAIL ในชีต Config แล้วรัน installTriggers
+ * 6) รัน installTriggers — สรุปประจำวัน 07:00 + ดึงรายงาน LINE OA เข้า LineInbox ทุก 15 นาที
+ *    (ไม่บังคับ) ใส่ TG_BOT_TOKEN / TG_CHAT_ID / DIGEST_EMAIL ในชีต Config
  *
  * บทบาท (ช่อง role ใส่ได้หลายค่า คั่นด้วย , เช่น inspector,unit)
  *  admin     ทำได้ทุกอย่าง
@@ -23,9 +24,9 @@
  *  viewer    ผู้บริหาร/กกบ. — ดูภาพรวม (ไม่เห็น HN และชื่อผู้รายงาน)
  */
 
-const VERSION = 'v1.2.0';
+const VERSION = 'v1.3.0';
 const TZ = 'Asia/Bangkok';
-const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes' };
+const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
   'level', 'levelName', 'owner', 'cost', 'status', 'due', 'closedDate', 'verify', 'rep', 'action',
   'photoUrl', 'photoAfterUrl', 'createdBy', 'updatedAt'];
@@ -95,6 +96,9 @@ function handle_(req) {
       case 'adminIncident': need_(u, ['admin']); return ok_(adminIncident_(u, req.id, req.f || {}));
       case 'users': need_(u, ['admin']); return ok_(listUsers_());
       case 'saveUser': need_(u, ['admin']); return ok_(saveUser_(u, req.f || {}));
+      // LINE OA inbox
+      case 'lineSync': need_(u, ['admin', 'rm']); return ok_(Object.assign(syncLineInbox_(true), { inbox: inbox_() }));
+      case 'lineTriage': need_(u, ['admin', 'rm']); return ok_(lineTriage_(u, req.rid, req.b || {}));
     }
     throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -174,6 +178,9 @@ function setup() {
     P3.forEach(k2 => g[k2].forEach(x => rows.push([k2, x[0], x[1], 'TRUE'])));
     t.getRange(2, 1, rows.length, 4).setValues(rows);
   }
+  inboxSheet_();
+  const cfgRows = rows_(SH.C).map(r => r.key);
+  if (cfgRows.indexOf('LINE_SHEET_ID') < 0) c.appendRow(['LINE_SHEET_ID', LINE_DEFAULT_ID, 'Google Sheet ของ LINE OA (รายงานความเสี่ยง) — ดึงเข้า LineInbox อัตโนมัติ']);
   const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('ชีต1');
   if (s1 && ss.getSheets().length > 1 && s1.getLastRow() === 0) ss.deleteSheet(s1);
   return 'setup เสร็จ ' + VERSION;
@@ -215,7 +222,9 @@ function fyPrefix_(pre, date) {
 }
 
 function rows_(name) {
-  const v = sh_(name).getDataRange().getDisplayValues();
+  const sh = sh_(name);
+  if (!sh) return [];
+  const v = sh.getDataRange().getDisplayValues();
   const h = v.shift();
   return v.filter(r => r[0] !== '').map(r => { const o = {}; h.forEach((k, i) => { if (k) o[k] = r[i]; }); return o; });
 }
@@ -314,7 +323,12 @@ function bootstrap_(u) {
   const check = rows_(SH.K).filter(r => r.active === '' || truthy_(r.active)).map(r => [r.category, r.question]);
   const ctypes = rows_(SH.T).filter(r => r.active === '' || truthy_(r.active)).map(r => [r.group, r.code + ': ' + r.title]);
   const incidents = rows_(SH.I).filter(o => canSeeInc_(u, o)).map(o => incClient_(u, o));
-  return { version: VERSION, user: u, lists: lists_(), check, ctypes, findings: rows_(SH.F).map(toClient_), incidents, today: today_() };
+  let inbox = null, lineErr = '';
+  if (has_(u, ['admin', 'rm'])) {
+    try { syncLineInbox_(false); } catch (e) { lineErr = String(e.message || e); }
+    inbox = inbox_();
+  }
+  return { version: VERSION, user: u, lists: lists_(), check, ctypes, findings: rows_(SH.F).map(toClient_), incidents, inbox, lineErr, today: today_() };
 }
 
 /* ================= ENV ================= */
@@ -378,6 +392,7 @@ function advance_(u, id, note, photo) {
   o.status = next; o.updatedAt = now_();
   writeRow_(o, row);
   log_(id, u, 'status', 'สถานะ → ' + ST[next] + (next === 'closed' ? ' · ' + note : ''));
+  lineSyncItem_(u, id);
   return toClient_(o);
 }
 function addNote_(u, id, note) {
@@ -404,6 +419,7 @@ function reopen_(u, id, note) {
   Object.assign(o, { status: 'open', closedDate: '', verify: '', updatedAt: now_() });
   writeRow_(o, row);
   log_(id, u, 'reopen', 'เปิดเรื่องใหม่' + (note ? ' · ' + clip_(note, 500) : ''));
+  lineSyncItem_(u, id);
   return toClient_(o);
 }
 
@@ -480,6 +496,7 @@ function incAdvance_(u, id, note) {
   o.status = next; o.updatedAt = now_();
   writeRow_(o, row);
   log_(id, u, 'status', 'สถานะ → ' + STC[next] + (next === 'closed' ? ' · ' + note : ''));
+  lineSyncItem_(u, id);
   return incClient_(u, o);
 }
 function incNote_(u, id, note) {
@@ -501,6 +518,7 @@ function incRegrade_(u, id, sev, sentinel) {
   writeRow_(o, row);
   log_(id, u, 'regrade', 'ปรับระดับ ' + oldSev + ' → ' + sev + (sentinel ? ' (Sentinel)' : ''));
   if (lv.k === 4 && oldLv !== 4) notify_('🔴 ปรับเป็นความเสี่ยง ' + o.grp + ' ระดับ ' + sev + ' ' + id + '\nหน่วยงาน: ' + o.unit + '\nเป้าหมาย: ' + o.type);
+  lineSyncItem_(u, id);
   return incClient_(u, o);
 }
 function incSet_(u, id, field, value) {
@@ -515,6 +533,7 @@ function incSet_(u, id, field, value) {
   o.updatedAt = now_();
   writeRow_(o, row);
   log_(id, u, field, txt);
+  lineSyncItem_(u, id);
   return incClient_(u, o);
 }
 function incReopen_(u, id) {
@@ -522,6 +541,7 @@ function incReopen_(u, id) {
   Object.assign(o, { status: 'open', closedDate: '', updatedAt: now_() });
   writeRow_(o, row);
   log_(id, u, 'reopen', 'เปิดเรื่องใหม่');
+  lineSyncItem_(u, id);
   return incClient_(u, o);
 }
 
@@ -553,6 +573,7 @@ function adminFinding_(u, id, f) {
   });
   writeRow_(o, row);
   log_(id, u, 'admin-edit', 'admin แก้ไข: ' + (changed_(before, o, ['date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'life', 'owner', 'cost', 'status', 'due', 'closedDate', 'action', 'verify']) || 'ไม่มีการเปลี่ยนแปลง'));
+  lineSyncItem_(u, id);
   return toClient_(o);
 }
 
@@ -584,6 +605,7 @@ function adminIncident_(u, id, f) {
   writeRow_(o, row);
   log_(id, u, 'admin-edit', 'admin แก้ไข: ' + (changed_(before, o, ['eventDate', 'eventTime', 'unit', 'grp', 'type', 'title', 'desc', 'hn', 'sev', 'sentinel', 'immediate', 'status', 'due', 'closedDate', 'summary', 'rca', 'hrms', 'anon']) || 'ไม่มีการเปลี่ยนแปลง'));
   if (lv.k === 4 && Number(before.level) !== 4) notify_('🔴 ปรับเป็นความเสี่ยง ' + grp + ' ระดับ ' + sev + ' ' + id + '\nหน่วยงาน: ' + o.unit + '\nเป้าหมาย: ' + type);
+  lineSyncItem_(u, id);
   return incClient_(u, o);
 }
 
@@ -615,6 +637,131 @@ function saveUser_(u, f) {
     log_('USERS', u, 'user', (row ? 'แก้ไข' : 'เพิ่ม') + 'ผู้ใช้ ' + email + ' · ' + roles.join(',') + (unit ? ' · ' + unit : '') + (active ? '' : ' · ปิดใช้งาน'));
   } finally { lock.releaseLock(); }
   return listUsers_();
+}
+
+/* ================= LINE OA: ดึงรายงานเข้า Risk Round (LineInbox) + อัปเดตสถานะกลับ ================= */
+const LINE_DEFAULT_ID = '1gybS8YwRhMdLBNYfsQSkxIVOdqDPm9mBa6_7dQe5j4A';
+const LST = { wait: 'รอตรวจสอบ', doing: 'กำลังตรวจสอบ', closed: 'ปิดเรื่องแล้ว' };
+const LICOLS = ['rid', 'date', 'time', 'place', 'desc', 'photos', 'lineStatus', 'sevC', 'sevN', 'nrls', 'fix', 'state', 'linkedId', 'action', 'by', 'at', 'note', 'importedAt'];
+function inboxSheet_() {
+  let s = sh_(SH.LI);
+  if (!s) { s = mk_(SpreadsheetApp.getActive(), SH.LI, LICOLS); s.getRange(1, 1, s.getMaxRows(), LICOLS.length).setNumberFormat('@'); }
+  return s;
+}
+function lineSheet_() {
+  const cfg = config_();
+  const sh = SpreadsheetApp.openById(cfg.LINE_SHEET_ID || LINE_DEFAULT_ID).getSheetByName(cfg.LINE_SHEET_NAME || 'Reports');
+  if (!sh) throw new Error('ไม่พบชีต Reports ในไฟล์ LINE OA');
+  return sh;
+}
+function lineCols_(h) {
+  const f = n => h.indexOf(n), s1 = h.indexOf('ระดับความเสี่ยง'), s2 = h.lastIndexOf('ระดับความเสี่ยง');
+  return { id: f('Report ID'), at: f('วันเวลาแจ้ง'), place: f('ชื่อจุด'), desc: f('รายละเอียด'), photos: f('ลิงก์รูป'), status: f('สถานะ'),
+    recv: f('ผู้รับเรื่อง'), recvAt: f('เวลารับเรื่อง'), closer: f('ผู้ปิดเรื่อง'), closeAt: f('เวลาปิดเรื่อง'),
+    sevC: s1, sevN: s2 !== s1 ? s2 : -1, nrls: f('ลง NRLS'), fixDate: f('วันที่แก้ไข'), fix: f('ผลการแก้ไข') };
+}
+function parseLineDT_(s) {
+  const m = String(s || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2})[:.](\d{2}))?/);
+  if (!m) return { date: '', time: '' };
+  let y = +m[3]; if (y > 2400) y -= 543;
+  return { date: y + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0'), time: m[4] ? String(m[4]).padStart(2, '0') + ':' + m[5] : '' };
+}
+function readLineSheet_() {
+  const sh = lineSheet_(), v = sh.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).trim()), c = lineCols_(h);
+  if (c.id < 0 || c.at < 0) throw new Error('รูปแบบชีต LINE ไม่ตรง (ไม่พบคอลัมน์ Report ID / วันเวลาแจ้ง)');
+  const g = (r, i) => i >= 0 ? String(r[i] || '').trim() : '';
+  return v.slice(1).filter(r => g(r, c.id)).map(r => {
+    const d = parseLineDT_(g(r, c.at));
+    return { rid: g(r, c.id), date: d.date, time: d.time, place: g(r, c.place), desc: g(r, c.desc),
+      photos: g(r, c.photos).split(/\s+/).filter(x => /^https:\/\/drive\.google\.com\//.test(x)).join(' '),
+      status: g(r, c.status), recv: g(r, c.recv), sevC: g(r, c.sevC), sevN: g(r, c.sevN), nrls: g(r, c.nrls), fix: g(r, c.fix) };
+  });
+}
+/** ดึงรายงานใหม่จากชีต LINE เข้า LineInbox (ไม่ซ้ำ) — เรียกจาก trigger ทุก 15 นาที และตอนเปิดเว็บ (ไม่บ่อยกว่า 5 นาที) */
+function syncLineInbox_(force) {
+  const c = CacheService.getScriptCache();
+  if (!force && c.get('line_synced')) return { added: 0, cached: true };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { added: 0, busy: true };
+  try {
+    const reps = readLineSheet_(), s = inboxSheet_(), v = s.getDataRange().getDisplayValues();
+    const have = {}; for (let i = 1; i < v.length; i++) have[v[i][0]] = i + 1;
+    const stateCol = LICOLS.indexOf('state') + 1, lsCol = LICOLS.indexOf('lineStatus') + 1, add = [];
+    reps.forEach(r => {
+      const row = have[r.rid];
+      if (row) {
+        if (v[row - 1][lsCol - 1] !== r.status) s.getRange(row, lsCol).setNumberFormat('@').setValue(cell_(r.status));
+        if (v[row - 1][stateCol - 1] === 'new' && r.status === LST.closed) s.getRange(row, stateCol).setValue('closed_line');
+        return;
+      }
+      add.push([r.rid, r.date, r.time, r.place, r.desc, r.photos, r.status, r.sevC, r.sevN, r.nrls, r.fix,
+        r.status === LST.closed ? 'closed_line' : 'new', '', '', '', '', '', now_()].map(cell_));
+    });
+    if (add.length) s.getRange(s.getLastRow() + 1, 1, add.length, LICOLS.length).setNumberFormat('@').setValues(add);
+    c.put('line_synced', '1', 300);
+    if (add.some(r => r[11] === 'new')) notify_('📥 มีรายงานความเสี่ยงใหม่จาก LINE OA ' + add.filter(r => r[11] === 'new').length + ' เรื่อง รอทีม RM คัดแยก');
+    return { added: add.length };
+  } finally { lock.releaseLock(); }
+}
+function syncLineInboxJob() { syncLineInbox_(true); }
+function inbox_() {
+  return rows_(SH.LI).map(r => ({ rid: r.rid, date: r.date, time: r.time, place: r.place, desc: r.desc,
+    photos: String(r.photos || '').split(/\s+/).filter(Boolean), lineStatus: r.lineStatus, sevC: r.sevC, sevN: r.sevN, fix: r.fix,
+    state: r.state || 'new', linkedId: r.linkedId, action: r.action, by: r.by, at: r.at, note: r.note }));
+}
+const lineNow_ = () => Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm');
+const lineFixDate_ = () => { const p = today_().split('-').map(Number); return p[2] + '/' + p[1] + '/' + String(p[0] + 543).slice(2); };
+/** เขียนสถานะกลับชีต LINE (ไม่ทำให้งานหลักล้มถ้าเขียนไม่ได้) */
+function lineWrite_(rid, vals) {
+  try {
+    const sh = lineSheet_(), v = sh.getDataRange().getDisplayValues(), c = lineCols_(v[0].map(x => String(x).trim()));
+    const i = v.findIndex((r, k) => k > 0 && String(r[c.id]).trim() === rid);
+    if (i < 0) return false;
+    Object.keys(vals).forEach(k => { if (c[k] >= 0 && vals[k] !== undefined) sh.getRange(i + 1, c[k] + 1).setNumberFormat('@').setValue(cell_(vals[k])); });
+    return true;
+  } catch (e) { console.warn('lineWrite', e); return false; }
+}
+function inboxRow_(key, val) {
+  const s = inboxSheet_(), v = s.getDataRange().getDisplayValues(), col = LICOLS.indexOf(key);
+  for (let i = 1; i < v.length; i++) if (v[i][col] === val) { const o = {}; LICOLS.forEach((k, j) => o[k] = v[i][j]); return { row: i + 1, o }; }
+  return null;
+}
+function lineSyncItem_(u, itemId) {
+  try {
+    const hit = inboxRow_('linkedId', itemId);
+    if (!hit) return;
+    const { o } = getRaw_(itemId), inc = tblOf_(itemId) === TBL.I, closed = o.status === 'closed';
+    const vals = { status: closed ? LST.closed : LST.doing };
+    if (inc) { if (o.grp === 'Patient') { vals.sevC = o.sev; vals.sevN = ''; } else { vals.sevN = o.sev; vals.sevC = ''; } vals.nrls = o.hrms ? 'ลง' : 'ไม่ลง'; }
+    if (closed) Object.assign(vals, { closer: u.name || u.email, closeAt: lineNow_(), fixDate: lineFixDate_(), fix: itemId + ': ' + clip_(inc ? o.summary : o.verify, 400) });
+    else vals.fix = 'รับเข้า Risk Round ' + itemId;
+    lineWrite_(hit.o.rid, vals);
+    inboxSheet_().getRange(hit.row, LICOLS.indexOf('lineStatus') + 1).setValue(vals.status);
+  } catch (e) { console.warn('lineSyncItem', e); }
+}
+function lineTriage_(u, rid, b) {
+  const hit = inboxRow_('rid', String(rid || ''));
+  if (!hit) throw new Error('ไม่พบรายงาน ' + rid);
+  if (hit.o.state === 'linked' || hit.o.state === 'dismissed') throw new Error('รายงานนี้คัดแยกไปแล้ว');
+  const as = b.as, note = clip_(b.note, 500), f = b.f || {};
+  let item = null;
+  if (as === 'incident') item = saveIncident_(u, Object.assign({}, f, { anon: true, eventDate: f.eventDate || hit.o.date, eventTime: f.eventTime || hit.o.time }));
+  else if (as === 'env') item = saveFinding_(u, Object.assign({}, f, { team: 'แจ้งผ่าน LINE OA ' + rid, date: f.date || hit.o.date }));
+  else if (as === 'dismiss') { if (!note) throw new Error('กรุณาระบุเหตุผล/การดำเนินการ'); }
+  else throw new Error('เลือกการคัดแยกไม่ถูกต้อง');
+  const set = { state: item ? 'linked' : 'dismissed', linkedId: item ? item.id : '', action: as, by: u.name || u.email, at: now_(), note };
+  const s = inboxSheet_();
+  Object.keys(set).forEach(k => s.getRange(hit.row, LICOLS.indexOf(k) + 1).setNumberFormat('@').setValue(cell_(set[k])));
+  const first = hit.o.lineStatus !== LST.doing && hit.o.lineStatus !== LST.closed;
+  if (item) {
+    log_(item.id, u, 'line', 'รับจากรายงาน LINE OA ' + rid + (hit.o.photos ? ' (มีรูปแนบในรายงาน LINE)' : '') + (note ? ' · ' + note : ''));
+    lineWrite_(rid, Object.assign({ status: LST.doing, fix: 'รับเข้า Risk Round ' + item.id }, first ? { recv: u.name || u.email, recvAt: lineNow_() } : {}));
+    lineSyncItem_(u, item.id);
+  } else {
+    lineWrite_(rid, Object.assign({ status: LST.closed, closer: u.name || u.email, closeAt: lineNow_(), fixDate: lineFixDate_(), fix: note }, first ? { recv: u.name || u.email, recvAt: lineNow_() } : {}));
+    s.getRange(hit.row, LICOLS.indexOf('lineStatus') + 1).setValue(LST.closed);
+  }
+  return { inbox: inbox_().find(r => r.rid === rid), item, kind: as };
 }
 
 /* ---------------- Actions log ---------------- */
@@ -668,7 +815,10 @@ function dailyDigest() {
   if (cfg.DIGEST_EMAIL) MailApp.sendEmail(cfg.DIGEST_EMAIL, 'สรุป Risk Round ' + t, text + (cfg.WEB_URL ? '\n\n' + cfg.WEB_URL : ''));
 }
 function installTriggers() {
-  ScriptApp.getProjectTriggers().filter(tr => tr.getHandlerFunction() === 'dailyDigest').forEach(tr => ScriptApp.deleteTrigger(tr));
+  ScriptApp.getProjectTriggers().filter(tr => ['dailyDigest', 'syncLineInboxJob'].indexOf(tr.getHandlerFunction()) >= 0).forEach(tr => ScriptApp.deleteTrigger(tr));
   ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(7).inTimezone(TZ).create();
-  return 'ตั้งเวลาสรุปประจำวัน 07:00 แล้ว';
+  ScriptApp.newTrigger('syncLineInboxJob').timeBased().everyMinutes(15).create();
+  return 'ตั้งเวลาสรุปประจำวัน 07:00 และดึงรายงาน LINE ทุก 15 นาทีแล้ว';
 }
+/** ทดสอบการเชื่อมชีต LINE — รันจาก editor */
+function testLineLink() { const r = syncLineInbox_(true); return 'เชื่อมชีต LINE ได้ · เพิ่มใหม่ ' + r.added + ' · ใน LineInbox ทั้งหมด ' + inbox_().length; }
