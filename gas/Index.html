@@ -6,18 +6,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Risk Round รพ.ร้องกวาง</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 
 /* VOICE: clinical, calm, operational — a safety officer's clipboard
    IDEA: the hospital risk register + 5x5 risk matrix used on the ward round
    PICTURE: live risk matrix heat-grid and the priority queue
-   COLOUR and TYPE: deep hospital teal, white ground, risk signal colours; IBM Plex Sans Thai
+   COLOUR and TYPE: deep hospital teal, white ground, risk signal colours; Sarabun
    LAYOUT: left sidebar (☰ on phone), pages by hash */
 :root{color-scheme:light dark;--bg:light-dark(#f3f6f5,#0d1615);--card:light-dark(#fff,#152120);--ink:light-dark(#0f201d,#e4eeeb);--mut:light-dark(#5a6b67,#93a6a1);--line:light-dark(#dbe4e1,#25332f);--pri:light-dark(#0b5d55,#52c3b2);--side:light-dark(#0b3d38,#091311);--l1:#2e9e5b;--l2:#e2b100;--l3:#ec7a1c;--l4:#d42f2f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Thai",system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Sarabun",system-ui,sans-serif;overflow-x:clip}
 .app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
 .side{background:var(--side);color:#e6f2ef;padding:20px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:2px}
 .brand{padding:4px 10px 18px;font-weight:700;font-size:18px;line-height:1.25}.brand small{display:block;font-weight:400;font-size:13px;opacity:.7}
@@ -187,7 +187,7 @@ h2.sec{break-before:auto}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.1.2';
+const VER='v1.1.3';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
