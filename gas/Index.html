@@ -181,6 +181,7 @@ h2.sec{break-before:auto}
 <a href="#dashboard" data-v="dashboard"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>ภาพรวม</a>
 <a href="#risk" data-v="risk"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>รายงานความเสี่ยง 3P</a>
 <a href="#line" data-v="line" hidden><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/></svg>รับแจ้งจาก LINE<b class="cnt" style="margin-left:auto;background:var(--l3);color:#fff;border-radius:99px;padding:0 8px;font-size:12px"></b></a>
+<a href="#sec" data-v="sec" hidden><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>รับแจ้งจาก รปภ.<b class="cnt" style="margin-left:auto;background:var(--l3);color:#fff;border-radius:99px;padding:0 8px;font-size:12px"></b></a>
 <a href="#round" data-v="round"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v3h6V3M9 12l2 2 4-4"/></svg>บันทึก ENV round</a>
 <a href="#issues" data-v="issues"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h7"/><circle cx="19" cy="17" r="3"/></svg>คิวติดตาม</a>
 <a href="#report" data-v="report"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 17v-3M12 17v-6M15 17v-4"/></svg>รายงาน กกบ.</a>
@@ -197,7 +198,7 @@ h2.sec{break-before:auto}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.3.1';
+const VER='v1.4.0';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -260,6 +261,7 @@ const has=(...r)=>!!S.user&&r.some(x=>S.user.roles.includes(x));
 const isInsp=()=>has('admin','inspector');
 const isRm=()=>has('admin','rm');
 const isLine=()=>has('admin','qm');
+const isSec=()=>has('admin','qm','rm','inspector');
 const canRisk=()=>has('admin','rm','qm','unit','viewer');
 const canReport=()=>has('admin','rm','unit');
 const canWork=x=>x.kind==='inc'?(isRm()||(has('unit')&&!!S.user.unit&&(x.unit===S.user.unit||x.reportUnit===S.user.unit))):(isInsp()||(has('owner')&&(S.user.unit===x.owner||(x.owner==='หน่วยงานเจ้าของพื้นที่'&&S.user.unit===x.dept))));
@@ -280,13 +282,14 @@ $('#lemail').addEventListener('keydown',e=>{if(e.key==='Enter')$('#lsend').click
 function boot(){
  if(!TOKEN)return showLogin();
  api('bootstrap').then(d=>{
-  S.user=d.user;S.lists=d.lists;S.check=d.check;S.ctypes=d.ctypes||[];S.F=d.findings.map(normF);S.I=(d.incidents||[]).map(normI);S.inbox=d.inbox||null;S.lineErr=d.lineErr||'';TODAY=d.today||TODAY;if(!FY)FY=fyOf(TODAY);
+  S.user=d.user;S.lists=d.lists;S.check=d.check;S.ctypes=d.ctypes||[];S.F=d.findings.map(normF);S.I=(d.incidents||[]).map(normI);S.inbox=d.inbox||null;S.lineErr=d.lineErr||'';S.sec=d.sec||null;S.secErr=d.secErr||'';TODAY=d.today||TODAY;if(!FY)FY=fyOf(TODAY);
   RD.date=TODAY;if(!RD.dept)RD.dept=S.lists.depts[0]||'';FM=blankFM();IM=blankIM();
   DK=canRisk()?'all':'env';{const ms=fyMonths();REP=ms[ms.length-1]}renderFY();
   document.querySelector('#nav [data-v=round]').hidden=!isInsp();
   document.querySelector('#nav [data-v=risk]').hidden=!canReport();
   document.querySelector('#nav [data-v=users]').hidden=!has('admin');UL=null;UF=null;
   document.querySelector('#nav [data-v=line]').hidden=!isLine();setLineBadge();
+  document.querySelector('#nav [data-v=sec]').hidden=!isSec();setSecBadge();
   $('#who').innerHTML=`<b>${esc(S.user.name)}</b><br>${S.user.roles.map(r=>esc(ROLE[r]||r)).join(', ')}${S.user.unit?' · '+esc(S.user.unit):''}<br><button id="logout">ออกจากระบบ</button>`;
   if(!location.hash&&has('unit')&&!has('admin','rm','inspector'))location.hash='risk';else route();
  },err);
@@ -312,7 +315,7 @@ const SF=()=>S.F.filter(inFY),SI=()=>S.I.filter(inFY),ALLF=()=>SF().concat(SI())
 function fyMonths(){if(FY==='all')return lastMonths(12);const out=[];for(let i=0;i<12;i++){const y=FY-543-(i<3?1:0),m=(i+9)%12+1,s=y+'-'+String(m).padStart(2,'0');if(s<=TODAY.slice(0,7))out.push(s)}return out.length?out:[(FY-544)+'-10']}
 const pStart=()=>FY==='all'?lastMonths(12)[0]:(FY-544)+'-10-01';
 const pLabel=()=>FY==='all'?'12 เดือนล่าสุด':'ปีงบ '+FY;
-function fyOptions(){const set=new Set([fyOf(TODAY)]);S.F.concat(S.I).forEach(x=>{const f=fyOf(x.date);if(f)set.add(f)});(S.inbox||[]).forEach(x=>{const f=fyOf(x.date);if(f)set.add(f)});return [...set].sort((a,b)=>b-a)}
+function fyOptions(){const set=new Set([fyOf(TODAY)]);S.F.concat(S.I).forEach(x=>{const f=fyOf(x.date);if(f)set.add(f)});(S.inbox||[]).concat(S.sec||[]).forEach(x=>{const f=fyOf(x.date);if(f)set.add(f)});return [...set].sort((a,b)=>b-a)}
 function renderFY(){const el=$('#fysel');if(!el)return;el.innerHTML=fyOptions().map(f=>`<option value="${f}"${f===FY?' selected':''}>ปีงบประมาณ ${f}</option>`).join('')+`<option value="all"${FY==='all'?' selected':''}>ทุกปีงบประมาณ</option>`}
 function setFY(v){FY=v==='all'?'all':+v;const ms=fyMonths();REP=ms[ms.length-1];GM=null;route()}
 
@@ -345,8 +348,34 @@ function vLine(){
  <div class="tabs noprint">${['new','linked','dismissed','closed_line','all'].map(k=>`<button data-lf="${k}" class="${LF===k?'on':''}">${k==='all'?'ทั้งหมด':LSTATE[k]} (${k==='all'?all.length:cnt(k)})</button>`).join('')}<button id="lsync" class="btn">ดึงรายงานล่าสุด</button></div>
  <div class="card">${rows.map(lineCard).join('')||'<p class="empty">ไม่มีรายการ</p>'}</div>`;
 }
-function openTriage(rid){
- const r=(S.inbox||[]).find(x=>x.rid===rid);if(!r)return;
+/* ---------- รับแจ้งจาก รปภ. (SecureRound) ---------- */
+let SECF='new';
+const SSTATE={new:'รอคัดแยก',linked:'รับเข้าระบบแล้ว',dismissed:'ปิด (ไม่เข้าระบบ)',closed_sec:'รปภ. แก้ไขแล้ว'};
+const secFY=()=>(S.sec||[]).filter(r=>FY==='all'||fyOf(r.date)===FY);
+const secOf=id=>(S.sec||[]).find(r=>r.linkedId===id);
+const secNew=()=>(S.sec||[]).filter(r=>r.state==='new').length;
+function setSecBadge(){const a=document.querySelector('#nav [data-v=sec]');if(!a)return;const n=secNew();a.querySelector('.cnt').textContent=n?' '+n:''}
+function secCard(r){
+ return `<div class="q" style="cursor:default;grid-template-columns:minmax(0,1fr) auto"><div><div class="t">${esc(r.title||r.place||'(ไม่มีหัวข้อ)')}</div>
+ <div class="m"><span>${esc(r.rid)}</span><span>${fmt(r.date)} ${esc(r.time)}</span><span class="chip">${r.kind==='incident'?'เหตุการณ์':'จุดตรวจ'}</span>${r.sev?`<span class="chip">${esc(r.sev)}</span>`:''}<span class="chip">${esc(SSTATE[r.state]||r.state)}</span>${r.secStatus?`<span class="chip">รปภ.: ${esc(r.secStatus)}</span>`:''}${r.staff?`<span>${esc(r.staff)}</span>`:''}</div>
+ ${r.desc&&r.desc!==r.title?`<p style="margin:6px 0;white-space:pre-line">${esc(r.desc)}</p>`:''}
+ ${r.photos?`<div id="sph_${esc(r.rid)}"><button class="btn" data-sph="${esc(r.rid)}">ดูรูป (${r.photos})</button></div>`:''}
+ ${r.state==='linked'?`<p class="note">รับเข้าเป็น <a href="#" data-open="${esc(r.linkedId)}">${esc(r.linkedId)}</a> โดย ${esc(r.by)} · ${fmt(r.at)}</p>`:''}
+ ${r.state==='dismissed'?`<p class="note">ปิดโดย ${esc(r.by)} · ${esc(r.note)}</p>`:''}</div>
+ <div class="d">${r.state==='new'||r.state==='closed_sec'?`<button class="btn p" data-stri="${esc(r.rid)}">คัดแยก</button>`:''}</div></div>`;
+}
+function vSec(){
+ if(!isSec())return `<h1>รับแจ้งจาก รปภ.</h1><div class="card empty">เฉพาะผู้ดูแลระบบ ผู้จัดการคุณภาพ ทีม RM และทีม ENV</div>`;
+ const all=secFY(),rows=all.filter(r=>SECF==='all'||r.state===SECF).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+ const cnt=k=>all.filter(r=>r.state===k).length;
+ return `<h1>รับแจ้งจาก รปภ. — รอคัดแยก ${cnt('new')} เรื่อง</h1><p class="sub">${pLabel()} · ดึงรายการผิดปกติจากระบบ SecureRound อัตโนมัติทุก 15 นาที · คัดแยกเป็น ENV หรือ 3P แล้วติดตามใน Risk Round สถานะและการดำเนินการจะแสดงกลับในแท็บ “เหตุผิดปกติ” ของ รปภ.</p>
+ ${S.secErr?`<div class="card" style="border-color:var(--l4)"><b class="od">เชื่อมชีต SecureRound ไม่ได้:</b> ${esc(S.secErr)}<br><span class="note">ตรวจว่าบัญชีที่ deploy มีสิทธิ์แก้ไขชีต SecureRound และ SEC_SHEET_ID ในชีต Config ถูกต้อง</span></div>`:''}
+ <div class="tabs noprint">${['new','linked','dismissed','closed_sec','all'].map(k=>`<button data-sf="${k}" class="${SECF===k?'on':''}">${k==='all'?'ทั้งหมด':SSTATE[k]} (${k==='all'?all.length:cnt(k)})</button>`).join('')}<button id="ssync" class="btn">ดึงรายการล่าสุด</button></div>
+ <div class="card">${rows.map(secCard).join('')||'<p class="empty">ไม่มีรายการ</p>'}</div>`;
+}
+function openTriage(rid,src){
+ const sec=src==='sec',r0=(sec?S.sec:S.inbox||[]).find(x=>x.rid===rid);if(!r0)return;
+ const r=sec?{rid:r0.rid,date:r0.date,time:r0.time,place:r0.title||r0.place,desc:r0.desc,sevC:'',sevN:''}:r0;
  const t=r.place&&!/^ไม่ระบุจุด$|^-$/.test(r.place)?r.place:(r.desc||'').split('\n')[0].slice(0,100);
  const desc=[r.place&&r.place!==t?r.place:'',r.desc&&r.desc!=='-'?r.desc:''].filter(Boolean).join('\n')||t;
  const g0=/^[1-5]$/.test(r.sevN)&&!/^[A-I]$/.test(r.sevC)?'Personnel':'Patient';
@@ -365,16 +394,17 @@ function openTriage(rid){
  <div id="t_common">${fld('t_title','ชื่อเหตุการณ์/สิ่งที่พบ',inp('t_title',t))}${fld('t_desc','รายละเอียด',ta('t_desc',desc))}</div>
  ${fld('t_note','หมายเหตุ / การดำเนินการ (จำเป็นถ้าเลือก “ปิด”)',inp('t_note',''))}
  <div class="acts"><button class="btn p" id="tsave">บันทึกการคัดแยก</button></div>
- <p class="note">ระบบจะอัปเดตสถานะในชีต LINE ให้อัตโนมัติ</p>`;
- $('#dlg').dataset.id='';$('#dlg').dataset.mode='triage';$('#dlg').dataset.rid=rid;$('#dlg').dataset.as='incident';$('#dw').hidden=false;
+ <p class="note">ระบบจะอัปเดตสถานะใน${sec?'ระบบ รปภ.':'ชีต LINE'}ให้อัตโนมัติ</p>`;
+ $('#dlg').dataset.id='';$('#dlg').dataset.mode='triage';$('#dlg').dataset.rid=rid;$('#dlg').dataset.src=sec?'sec':'line';$('#dlg').dataset.as='incident';$('#dw').hidden=false;
+ if(sec){if(!has('admin','rm','qm'))document.querySelector('[data-tas=incident]').hidden=true;triageAs('env')}
 }
 function triageAs(as){$('#dlg').dataset.as=as;document.querySelectorAll('[data-tas]').forEach(b=>b.classList.toggle('on',b.dataset.tas===as));$('#t_inc').hidden=as!=='incident';$('#t_env').hidden=as!=='env';$('#t_common').hidden=as==='dismiss'}
 function saveTriage(b){
- const rid=$('#dlg').dataset.rid,as=$('#dlg').dataset.as,v=id=>($('#'+id)||{}).value||'',note=v('t_note').trim();let body={as,note};
+ const rid=$('#dlg').dataset.rid,sec=$('#dlg').dataset.src==='sec',as=$('#dlg').dataset.as,v=id=>($('#'+id)||{}).value||'',note=v('t_note').trim();let body={as,note};
  if(as==='incident'){if(!v('t_type'))return toast('เลือกเป้าหมายความปลอดภัย');if(!v('t_sev'))return toast('เลือกระดับความรุนแรง');body.f={unit:v('t_unit'),grp:v('t_grp'),type:v('t_type'),sev:v('t_sev'),sentinel:$('#t_sen').checked,title:v('t_title'),desc:v('t_desc')}}
  else if(as==='env')body.f={dept:v('t_dept'),cat:v('t_cat'),L:+v('t_L'),S:+v('t_S'),owner:v('t_owner'),desc:(v('t_title')+(v('t_desc')&&v('t_desc')!==v('t_title')?'\n'+v('t_desc'):'')).trim()};
  else if(!note)return toast('ระบุเหตุผล/การดำเนินการ');
- lock(b,true);api('lineTriage',{rid,b:body}).then(r=>{const i=S.inbox.findIndex(x=>x.rid===rid);if(i>=0&&r.inbox)S.inbox[i]=r.inbox;if(r.item){upsert(r.kind==='incident'?normI(r.item):normF(r.item))}setLineBadge();toast(r.item?'รับเข้าเป็น '+r.item.id:'ปิดรายงานแล้ว');if(r.item)openDlg(r.item.id);else closeDlg()},e=>{lock(b,false);err(e)});
+ lock(b,true);api(sec?'secTriage':'lineTriage',{rid,b:body}).then(r=>{if(sec){const j=S.sec.findIndex(x=>x.rid===rid);if(j>=0&&r.sec)S.sec[j]=r.sec;setSecBadge()}else{const i=S.inbox.findIndex(x=>x.rid===rid);if(i>=0&&r.inbox)S.inbox[i]=r.inbox}if(r.item){upsert(r.kind==='incident'?normI(r.item):normF(r.item))}setLineBadge();toast(r.item?'รับเข้าเป็น '+r.item.id:'ปิดรายงานแล้ว');if(r.item)openDlg(r.item.id);else closeDlg()},e=>{lock(b,false);err(e)});
 }
 
 /* ---------- Clinical matrix: ความถี่ × ระดับรุนแรงสูงสุด ต่อเป้าหมาย 3P (12 เดือน) ---------- */
@@ -459,7 +489,7 @@ function vDashRisk(){
  return `<h1>รายงานความเสี่ยงค้าง ${O.length} เรื่อง — ระดับสูงขึ้นไป ${hi.length} · RCA ค้าง ${rca.length}</h1>
  <p class="sub">${pLabel()} · Thailand 3P Safety Goals 2024 · HA ฉบับที่ 6 ตอน II-1.2 · เดือนนี้รายงาน ${M.length} เรื่อง</p>
  <div class="kpis"><div class="kpi red"><b>${hi.filter(x=>lvOf(x).k===4).length}</b><span>สูงมาก (G–I / 4–5 / Sentinel) ค้าง</span></div><div class="kpi or"><b>${rca.length}</b><span>รอทำ RCA</span></div><div class="kpi red"><b>${od.length}</b><span>เกินกำหนดทบทวน</span></div><div class="kpi"><b>${nh.length}</b><span>ระดับสูงขึ้นไป ยังไม่ส่ง HRMS</span></div></div>
- <div class="grid g3"><div class="card"><h2>ต้องติดตามก่อน</h2>${O.slice().sort(prio).slice(0,6).map(qRow).join('')||'<p class="note">ไม่มีเรื่องค้าง</p>'}<p><a href="#issues" data-k="inc">ดูทั้งหมด →</a></p>${isLine()&&lineNew()?`<p><a href="#line"><b>รายงานจาก LINE รอคัดแยก ${lineNew()} เรื่อง →</b></a></p>`:''}</div>
+ <div class="grid g3"><div class="card"><h2>ต้องติดตามก่อน</h2>${O.slice().sort(prio).slice(0,6).map(qRow).join('')||'<p class="note">ไม่มีเรื่องค้าง</p>'}<p><a href="#issues" data-k="inc">ดูทั้งหมด →</a></p>${isLine()&&lineNew()?`<p><a href="#line"><b>รายงานจาก LINE รอคัดแยก ${lineNew()} เรื่อง →</b></a></p>`:''}${isSec()&&secNew()?`<p><a href="#sec"><b>รายการผิดปกติจาก รปภ. รอคัดแยก ${secNew()} เรื่อง →</b></a></p>`:''}</div>
  <div class="card"><h2>3P ใน${pLabel()}</h2><div class="mini">${Object.keys(P3).map(g=>`<div><b>${Y.filter(x=>x.grp===g).length}</b>${g}<br><span class="note">${P3[g]}</span></div>`).join('')}</div>
  <h2 style="margin-top:16px">Patient: near miss vs เกิดอันตราย</h2><div class="bar" style="height:22px"><span class="b1" style="width:${pt.length?nm/pt.length*100:0}%"></span><span class="b3" style="width:${pt.length?hm/pt.length*100:0}%"></span></div>
  <p class="note">A–D ${nm} เรื่อง · E–I ${hm} เรื่อง — สัดส่วน near miss สูงสะท้อนวัฒนธรรมการรายงานที่ดี</p></div></div>
@@ -717,7 +747,7 @@ function openDlg(id){
   ${f.status!=='open'?`<label for="dph">รูปหลังแก้ไข</label><input type="file" id="dph" accept="image/*" capture="environment"><div id="dphv"></div>`:''}
   <div class="acts"><button class="btn" id="dnote">บันทึกความคืบหน้า</button><button class="btn p" id="dnext">${toClose?'ตรวจยืนยัน & ปิดเรื่อง':'เปลี่ยนเป็น “'+ST[NEXT[f.status]]+'”'}</button></div>`;
  }else if(!isOpen(f)&&ins)acts=`<div class="acts"><button class="btn" id="dreopen">เปิดเรื่องใหม่ (ยังไม่หาย)</button></div>`;
- showDlg(id,`<div style="display:flex;gap:12px;align-items:start">${badge(f)}<div style="flex:1"><h2 style="margin:0">${esc(f.desc)}</h2><div class="note">${esc(f.id)} · ENV · ${esc(f.dept)} · ${esc(f.cat)} · พบ ${fmt(f.date)} โดย ${esc(f.createdBy)}${lineOf(f.id)?' · ที่มา: LINE OA '+esc(lineOf(f.id).rid):''}</div></div><button class="btn" id="dx" aria-label="ปิด">✕</button></div>
+ showDlg(id,`<div style="display:flex;gap:12px;align-items:start">${badge(f)}<div style="flex:1"><h2 style="margin:0">${esc(f.desc)}</h2><div class="note">${esc(f.id)} · ENV · ${esc(f.dept)} · ${esc(f.cat)} · พบ ${fmt(f.date)} โดย ${esc(f.createdBy)}${lineOf(f.id)?' · ที่มา: LINE OA '+esc(lineOf(f.id).rid):''}${secOf(f.id)?' · ที่มา: รปภ. '+esc(secOf(f.id).rid):''}</div></div><button class="btn" id="dx" aria-label="ปิด">✕</button></div>
  <p><b>ความเสี่ยง${l.n}</b> (L${f.L}×S${f.S}${f.life?' · คุกคามชีวิต':''}) · กำหนด ${fmt(f.due)} · ${dueTxt(f)}<br>สถานะ: ${stl(f)} · ผู้รับผิดชอบ: ${esc(f.owner)}${f.loc?' · จุด: '+esc(f.loc):''}${f.cost>0?` · งบ ${baht(f.cost)} บาท`:''}${f.rep?' · <span class="chip rep">พบซ้ำ</span>':''}</p>
  ${f.action?`<p class="note">แก้ไขเบื้องต้น: ${esc(f.action)}</p>`:''}
  <div class="f2">${p1?`<div><span class="note">ก่อนแก้</span><img class="ph" src="${p1}" alt="รูปก่อนแก้" loading="lazy"></div>`:''}${p2?`<div><span class="note">หลังแก้</span><img class="ph" src="${p2}" alt="รูปหลังแก้" loading="lazy"></div>`:''}</div>
@@ -739,7 +769,7 @@ function openInc(x){
   acts=(toClose&&!rm)?'<p class="note">รอทีมบริหารความเสี่ยงสรุปและปิดเรื่อง</p>':`<label for="dn">${toClose?'สรุปผลทบทวน/มาตรการป้องกัน (จำเป็นสำหรับการปิด)':'บันทึกการทบทวน/ความคืบหน้า'}</label><textarea id="dn" placeholder="${toClose?'สาเหตุเชิงระบบ และมาตรการที่ปรับ':'เช่น ทบทวนในหน่วยงาน พบสาเหตุจาก...'}"></textarea>
   <div class="acts"><button class="btn" id="dnote">บันทึก</button><button class="btn p" id="dnext">${toClose?'สรุป & ปิดเรื่อง':'เปลี่ยนเป็น “'+STC[NEXT[x.status]]+'”'}</button></div>`;
  }else if(!isOpen(x)&&rm)acts=`<div class="acts"><button class="btn" id="dreopen">เปิดเรื่องใหม่</button></div>`;
- showDlg(x.id,`<div style="display:flex;gap:12px;align-items:start">${badge(x)}<div style="flex:1"><h2 style="margin:0">${esc(x.title)}</h2><div class="note">${esc(x.id)} · ${esc(x.grp)} · ${esc(x.type)}<br>${esc(x.dept)} · เกิด ${fmt(x.date)}${x.eventTime?' '+esc(x.eventTime)+' น.':''}${x.reporter?' · รายงานโดย '+esc(x.reporter):''}${lineOf(x.id)?' · ที่มา: LINE OA '+esc(lineOf(x.id).rid):''}</div></div><button class="btn" id="dx" aria-label="ปิด">✕</button></div>
+ showDlg(x.id,`<div style="display:flex;gap:12px;align-items:start">${badge(x)}<div style="flex:1"><h2 style="margin:0">${esc(x.title)}</h2><div class="note">${esc(x.id)} · ${esc(x.grp)} · ${esc(x.type)}<br>${esc(x.dept)} · เกิด ${fmt(x.date)}${x.eventTime?' '+esc(x.eventTime)+' น.':''}${x.reporter?' · รายงานโดย '+esc(x.reporter):''}${lineOf(x.id)?' · ที่มา: LINE OA '+esc(lineOf(x.id).rid):''}${secOf(x.id)?' · ที่มา: รปภ. '+esc(secOf(x.id).rid):''}</div></div><button class="btn" id="dx" aria-label="ปิด">✕</button></div>
  <p><b>ความเสี่ยง${l.n}</b> (ระดับ ${esc(x.sev)} — ${esc(sevDef(x.grp,x.sev))}${x.sentinel?' · Sentinel':''}) · กำหนดทบทวน ${fmt(x.due)} · ${dueTxt(x)}<br>สถานะ: ${stl(x)} · RCA: ${x.rca==='need'?'<b class="od">ต้องทำ</b>':x.rca==='done'?'ทำแล้ว':'-'} · HRMS: ${x.hrms?'ส่งแล้ว':'ยัง'}${x.rep?' · <span class="chip rep">เกิดซ้ำใน 90 วัน</span>':''}</p>
  <p>${esc(x.desc)}</p>${x.hn?`<p class="note">HN ${esc(x.hn)}</p>`:''}${x.immediate?`<p class="note">จัดการเบื้องต้น: ${esc(x.immediate)}</p>`:''}
  ${x.summary?`<p><b>สรุปผลทบทวน</b> ${esc(x.summary)}</p>`:''}${ctl}
@@ -781,7 +811,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#dw').hidden)cl
 function shrink(file){return new Promise((res,rej)=>{const r=new FileReader();r.onerror=()=>rej(new Error('อ่านรูปไม่ได้'));r.onload=()=>{const im=new Image();im.onerror=()=>rej(new Error('ไฟล์รูปไม่รองรับ'));im.onload=()=>{const s=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.72))};im.src=r.result};r.readAsDataURL(file)})}
 
 /* ---------- Router & events ---------- */
-const VIEWS={dashboard:vDash,line:vLine,risk:vRisk,round:vRound,issues:vIssues,report:vReport,setup:vSetup,users:vUsers};
+const VIEWS={dashboard:vDash,line:vLine,sec:vSec,risk:vRisk,round:vRound,issues:vIssues,report:vReport,setup:vSetup,users:vUsers};
 function route(){if(!S.user)return;const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'dashboard';$('#main').innerHTML=VIEWS[v]();document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));$('#side').classList.remove('open');$('#shade').classList.remove('on')}
 window.addEventListener('hashchange',()=>{route();try{window.scrollTo(0,0)}catch(e){}});
 $('#menu').onclick=()=>{$('#side').classList.add('open');$('#shade').classList.add('on')};
@@ -794,6 +824,10 @@ const M=$('#main');
 M.addEventListener('click',e=>{
  const q=e.target.closest('[data-open]');if(q){e.preventDefault();return openDlg(q.dataset.open)}
  const tr=e.target.closest('[data-tri]');if(tr)return openTriage(tr.dataset.tri);
+ const st=e.target.closest('[data-stri]');if(st)return openTriage(st.dataset.stri,'sec');
+ const sf=e.target.closest('[data-sf]');if(sf){SECF=sf.dataset.sf;route();return}
+ const sp=e.target.closest('[data-sph]');if(sp){const rid=sp.dataset.sph;lock(sp,true);api('secPhotos',{rid}).then(list=>{const box=document.getElementById('sph_'+rid);if(box)box.innerHTML=list.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${list.map(u=>/^data:image\//.test(u)?`<img src="${u}" alt="รูปจาก รปภ." style="width:140px;height:140px;object-fit:cover;border-radius:8px;border:1px solid var(--line)">`:'').join('')}</div>`:'<p class="note">ไม่พบรูป (อาจถูกลบตามรอบเก็บรูป 3 เดือนของระบบ รปภ.)</p>'},e2=>{lock(sp,false);err(e2)});return}
+ if(e.target.id==='ssync'){const b=e.target;lock(b,true);api('secSync').then(r=>{S.sec=r.sec;S.secErr='';setSecBadge();renderFY();toast('ดึงแล้ว เพิ่มใหม่ '+r.added+' เรื่อง');route()},e2=>{lock(b,false);S.secErr=e2.message;route()});return}
  const lf=e.target.closest('[data-lf]');if(lf){LF=lf.dataset.lf;route();return}
  if(e.target.id==='lsync'){const b=e.target;lock(b,true);api('lineSync').then(r=>{S.inbox=r.inbox;S.lineErr='';setLineBadge();renderFY();toast('ดึงแล้ว เพิ่มใหม่ '+r.added+' เรื่อง');route()},e2=>{lock(b,false);S.lineErr=e2.message;route()});return}
  const dk=e.target.closest('[data-dk]');if(dk){DK=dk.dataset.dk;GM=null;route();return}

@@ -26,9 +26,9 @@
  *  ** ข้อมูลจาก LINE OA: เฉพาะ admin และ qm เท่านั้น **
  */
 
-const VERSION = 'v1.3.1';
+const VERSION = 'v1.4.0';
 const TZ = 'Asia/Bangkok';
-const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox' };
+const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox', SI: 'SecInbox' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
   'level', 'levelName', 'owner', 'cost', 'status', 'due', 'closedDate', 'verify', 'rep', 'action',
   'photoUrl', 'photoAfterUrl', 'createdBy', 'updatedAt'];
@@ -101,6 +101,10 @@ function handle_(req) {
       // LINE OA inbox
       case 'lineSync': need_(u, ['admin', 'qm']); return ok_(Object.assign(syncLineInbox_(true), { inbox: inbox_() }));
       case 'lineTriage': need_(u, ['admin', 'qm']); return ok_(lineTriage_(u, req.rid, req.b || {}));
+      // SecureRound (รปภ.) inbox
+      case 'secSync': need_(u, SEC_ROLES); return ok_(Object.assign(syncSecInbox_(true), { sec: secInbox_() }));
+      case 'secTriage': need_(u, SEC_ROLES); return ok_(secTriage_(u, req.rid, req.b || {}));
+      case 'secPhotos': need_(u, SEC_ROLES); return ok_(secPhotos_(req.rid));
     }
     throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -180,8 +184,12 @@ function setup() {
     P3.forEach(k2 => g[k2].forEach(x => rows.push([k2, x[0], x[1], 'TRUE'])));
     t.getRange(2, 1, rows.length, 4).setValues(rows);
   }
-  inboxSheet_();
+  inboxSheet_(); secInboxSheet_();
   const cfgRows = rows_(SH.C).map(r => r.key);
+  [['SEC_SHEET_ID', SEC_DEFAULT_ID, 'Google Sheet ของ SecureRound (รปภ.) — ดึงรายการผิดปกติเข้า SecInbox อัตโนมัติ'],
+   ['SEC_ST_OPEN', 'รอดำเนินการ', 'ค่า "สถานะติดตาม" ใน รปภ. เมื่อรายการ Risk Round ยังรอดำเนินการ (ต้องตรงกับตัวเลือกใน SecureRound)'],
+   ['SEC_ST_DOING', 'รอดำเนินการ', 'ค่า "สถานะติดตาม" ใน รปภ. ระหว่างแก้ไข/ทบทวน'],
+   ['SEC_ST_DONE', 'แก้ไขแล้ว', 'ค่า "สถานะติดตาม" ใน รปภ. เมื่อปิดเรื่อง']].forEach(r => { if (cfgRows.indexOf(r[0]) < 0) c.appendRow(r); });
   if (cfgRows.indexOf('LINE_SHEET_ID') < 0) c.appendRow(['LINE_SHEET_ID', LINE_DEFAULT_ID, 'Google Sheet ของ LINE OA (รายงานความเสี่ยง) — ดึงเข้า LineInbox อัตโนมัติ']);
   const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('ชีต1');
   if (s1 && ss.getSheets().length > 1 && s1.getLastRow() === 0) ss.deleteSheet(s1);
@@ -330,7 +338,12 @@ function bootstrap_(u) {
     try { syncLineInbox_(false); } catch (e) { lineErr = String(e.message || e); }
     inbox = inbox_();
   }
-  return { version: VERSION, user: u, lists: lists_(), check, ctypes, findings: rows_(SH.F).map(toClient_), incidents, inbox, lineErr, today: today_() };
+  let sec = null, secErr = '';
+  if (has_(u, SEC_ROLES)) {
+    try { syncSecInbox_(false); } catch (e) { secErr = String(e.message || e); }
+    sec = secInbox_();
+  }
+  return { version: VERSION, user: u, lists: lists_(), check, ctypes, findings: rows_(SH.F).map(toClient_), incidents, inbox, lineErr, sec, secErr, today: today_() };
 }
 
 /* ================= ENV ================= */
@@ -394,7 +407,7 @@ function advance_(u, id, note, photo) {
   o.status = next; o.updatedAt = now_();
   writeRow_(o, row);
   log_(id, u, 'status', 'สถานะ → ' + ST[next] + (next === 'closed' ? ' · ' + note : ''));
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return toClient_(o);
 }
 function addNote_(u, id, note) {
@@ -403,6 +416,7 @@ function addNote_(u, id, note) {
   note = clip_(note, 2000);
   if (!note) throw new Error('กรุณาพิมพ์ข้อความ');
   log_(id, u, 'note', note);
+  secSyncItem_(u, id);
   return toClient_(o);
 }
 function rescore_(u, id, L, S, life) {
@@ -421,7 +435,7 @@ function reopen_(u, id, note) {
   Object.assign(o, { status: 'open', closedDate: '', verify: '', updatedAt: now_() });
   writeRow_(o, row);
   log_(id, u, 'reopen', 'เปิดเรื่องใหม่' + (note ? ' · ' + clip_(note, 500) : ''));
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return toClient_(o);
 }
 
@@ -498,7 +512,7 @@ function incAdvance_(u, id, note) {
   o.status = next; o.updatedAt = now_();
   writeRow_(o, row);
   log_(id, u, 'status', 'สถานะ → ' + STC[next] + (next === 'closed' ? ' · ' + note : ''));
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return incClient_(u, o);
 }
 function incNote_(u, id, note) {
@@ -520,7 +534,7 @@ function incRegrade_(u, id, sev, sentinel) {
   writeRow_(o, row);
   log_(id, u, 'regrade', 'ปรับระดับ ' + oldSev + ' → ' + sev + (sentinel ? ' (Sentinel)' : ''));
   if (lv.k === 4 && oldLv !== 4) notify_('🔴 ปรับเป็นความเสี่ยง ' + o.grp + ' ระดับ ' + sev + ' ' + id + '\nหน่วยงาน: ' + o.unit + '\nเป้าหมาย: ' + o.type);
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return incClient_(u, o);
 }
 function incSet_(u, id, field, value) {
@@ -535,7 +549,7 @@ function incSet_(u, id, field, value) {
   o.updatedAt = now_();
   writeRow_(o, row);
   log_(id, u, field, txt);
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return incClient_(u, o);
 }
 function incReopen_(u, id) {
@@ -543,7 +557,7 @@ function incReopen_(u, id) {
   Object.assign(o, { status: 'open', closedDate: '', updatedAt: now_() });
   writeRow_(o, row);
   log_(id, u, 'reopen', 'เปิดเรื่องใหม่');
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return incClient_(u, o);
 }
 
@@ -575,7 +589,7 @@ function adminFinding_(u, id, f) {
   });
   writeRow_(o, row);
   log_(id, u, 'admin-edit', 'admin แก้ไข: ' + (changed_(before, o, ['date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'life', 'owner', 'cost', 'status', 'due', 'closedDate', 'action', 'verify']) || 'ไม่มีการเปลี่ยนแปลง'));
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return toClient_(o);
 }
 
@@ -607,7 +621,7 @@ function adminIncident_(u, id, f) {
   writeRow_(o, row);
   log_(id, u, 'admin-edit', 'admin แก้ไข: ' + (changed_(before, o, ['eventDate', 'eventTime', 'unit', 'grp', 'type', 'title', 'desc', 'hn', 'sev', 'sentinel', 'immediate', 'status', 'due', 'closedDate', 'summary', 'rca', 'hrms', 'anon']) || 'ไม่มีการเปลี่ยนแปลง'));
   if (lv.k === 4 && Number(before.level) !== 4) notify_('🔴 ปรับเป็นความเสี่ยง ' + grp + ' ระดับ ' + sev + ' ' + id + '\nหน่วยงาน: ' + o.unit + '\nเป้าหมาย: ' + type);
-  lineSyncItem_(u, id);
+  lineSyncItem_(u, id); secSyncItem_(u, id);
   return incClient_(u, o);
 }
 
@@ -766,6 +780,139 @@ function lineTriage_(u, rid, b) {
   return { inbox: inbox_().find(r => r.rid === rid), item, kind: as };
 }
 
+/* ================= SecureRound (รปภ.): ดึงรายการผิดปกติเข้า Risk Round (SecInbox) + อัปเดตการติดตามกลับ ================= */
+const SEC_DEFAULT_ID = '1U-bAltn5i1S0ZBPfcK5RXd9SlALI5O_j6A3S5QabNzo';
+const SEC_ROLES = ['admin', 'qm', 'rm', 'inspector'];
+const SICOLS = ['rid', 'kind', 'sheet', 'date', 'time', 'place', 'title', 'desc', 'sev', 'staff', 'photos', 'secStatus', 'state', 'linkedId', 'action', 'by', 'at', 'note', 'importedAt'];
+function secInboxSheet_() {
+  let s = sh_(SH.SI);
+  if (!s) { s = mk_(SpreadsheetApp.getActive(), SH.SI, SICOLS); s.getRange(1, 1, s.getMaxRows(), SICOLS.length).setNumberFormat('@'); }
+  return s;
+}
+function secCfg_() {
+  const c = config_();
+  return { id: c.SEC_SHEET_ID || SEC_DEFAULT_ID, open: c.SEC_ST_OPEN || 'รอดำเนินการ', doing: c.SEC_ST_DOING || 'รอดำเนินการ', done: c.SEC_ST_DONE || 'แก้ไขแล้ว' };
+}
+/** ชีตข้อมูลรายปีงบของ SecureRound: Patrols_2570, Incidents_2570, ... */
+function secSheets_() {
+  return SpreadsheetApp.openById(secCfg_().id).getSheets().filter(s => /^(Patrols|Incidents)_\d{4}$/.test(s.getName()));
+}
+function readSec_() {
+  const out = [];
+  secSheets_().forEach(sh => {
+    const name = sh.getName(), inc = name.indexOf('Incidents_') === 0;
+    const v = sh.getDataRange().getDisplayValues(), h = v[0].map(x => String(x).trim()), c = k => h.indexOf(k);
+    const g = (r, k) => c(k) >= 0 ? String(r[c(k)] || '').trim() : '';
+    const idk = inc ? 'inc_id' : 'log_id';
+    if (c(idk) < 0) return;
+    v.slice(1).forEach(r => {
+      const rid = g(r, idk); if (!rid) return;
+      if (!inc) { const st = g(r, 'status'); if (!st || st === 'ปกติ') return; }
+      const ts = g(r, 'ts'), tm = (ts.match(/\s(\d{1,2}):(\d{2})/) || []);
+      const base = { rid, kind: inc ? 'incident' : 'patrol', sheet: name, date: g(r, 'shift_date') || ts.slice(0, 10), time: tm[1] ? tm[1].padStart(2, '0') + ':' + tm[2] : '',
+        staff: g(r, 'staff_name'), photos: g(r, 'photos').split(/[,\s]+/).filter(x => /^[\w-]{20,}$/.test(x)).join(' '), secStatus: g(r, 'follow_status') };
+      if (inc) out.push(Object.assign(base, { place: g(r, 'location'), title: g(r, 'category') + (g(r, 'location') ? ' @ ' + g(r, 'location') : ''),
+        desc: [g(r, 'detail'), g(r, 'action') ? 'การดำเนินการของ รปภ.: ' + g(r, 'action') : ''].filter(Boolean).join('\n'), sev: g(r, 'severity') }));
+      else out.push(Object.assign(base, { place: g(r, 'cp_name'), title: 'จุดตรวจ ' + g(r, 'cp_name') + ' — ' + g(r, 'status'), desc: g(r, 'detail') || g(r, 'status'), sev: '' }));
+    });
+  });
+  return out;
+}
+/** ดึงรายการผิดปกติใหม่จาก SecureRound เข้า SecInbox (ไม่ซ้ำ) — trigger ทุก 15 นาที และตอนเปิดเว็บ (ไม่บ่อยกว่า 5 นาที) */
+function syncSecInbox_(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force && cache.get('sec_synced')) return { added: 0, cached: true };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { added: 0, busy: true };
+  try {
+    const done = secCfg_().done, reps = readSec_(), s = secInboxSheet_(), v = s.getDataRange().getDisplayValues();
+    const have = {}; for (let i = 1; i < v.length; i++) have[v[i][0]] = i + 1;
+    const stCol = SICOLS.indexOf('secStatus'), stateCol = SICOLS.indexOf('state'), add = [];
+    reps.forEach(r => {
+      const row = have[r.rid];
+      if (row) {
+        if (v[row - 1][stCol] !== r.secStatus) s.getRange(row, stCol + 1).setNumberFormat('@').setValue(cell_(r.secStatus));
+        if (v[row - 1][stateCol] === 'new' && r.secStatus === done) s.getRange(row, stateCol + 1).setValue('closed_sec');
+        return;
+      }
+      add.push(SICOLS.map(k => k === 'state' ? (r.secStatus === done ? 'closed_sec' : 'new') : k === 'importedAt' ? now_() : (r[k] || '')).map(cell_));
+    });
+    if (add.length) s.getRange(s.getLastRow() + 1, 1, add.length, SICOLS.length).setNumberFormat('@').setValues(add);
+    cache.put('sec_synced', '1', 300);
+    const n = add.filter(r => r[stateCol] === 'new').length;
+    if (n) notify_('🛡️ มีรายการผิดปกติใหม่จาก รปภ. ' + n + ' เรื่อง รอคัดแยกใน Risk Round');
+    return { added: add.length };
+  } finally { lock.releaseLock(); }
+}
+function syncSecInboxJob() { syncSecInbox_(true); }
+function secInbox_() {
+  return rows_(SH.SI).map(r => ({ rid: r.rid, kind: r.kind, date: r.date, time: r.time, place: r.place, title: r.title, desc: r.desc, sev: r.sev, staff: r.staff,
+    photos: String(r.photos || '').split(/\s+/).filter(Boolean).length, secStatus: r.secStatus, state: r.state || 'new',
+    linkedId: r.linkedId, action: r.action, by: r.by, at: r.at, note: r.note }));
+}
+function secRow_(key, val) {
+  const s = secInboxSheet_(), v = s.getDataRange().getDisplayValues(), col = SICOLS.indexOf(key);
+  for (let i = 1; i < v.length; i++) if (v[i][col] === val) { const o = {}; SICOLS.forEach((k, j) => o[k] = v[i][j]); return { row: i + 1, o }; }
+  return null;
+}
+/** เขียน follow_status / follow_note / follow_by / follow_at กลับชีต SecureRound (ไม่ทำให้งานหลักล้มถ้าเขียนไม่ได้) */
+function secWrite_(hitO, status, note, by) {
+  try {
+    const sh = SpreadsheetApp.openById(secCfg_().id).getSheetByName(hitO.sheet);
+    if (!sh) return false;
+    const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(x => String(x).trim());
+    const idc = h.indexOf(hitO.kind === 'incident' ? 'inc_id' : 'log_id');
+    const r = sh.getRange(1, idc + 1, sh.getLastRow(), 1).createTextFinder(hitO.rid).matchEntireCell(true).findNext();
+    if (!r) return false;
+    const vals = { follow_status: status, follow_note: clip_(note, 480), follow_by: clip_('Risk Round · ' + by, 100), follow_at: now_() };
+    Object.keys(vals).forEach(k => { const c = h.indexOf(k); if (c >= 0) sh.getRange(r.getRow(), c + 1).setNumberFormat('@').setValue(cell_(vals[k])); });
+    return true;
+  } catch (e) { console.warn('secWrite', e); return false; }
+}
+/** สถานะ + การดำเนินการล่าสุดของรายการ Risk Round → ส่งกลับไปแสดงใน รปภ. */
+function secSyncItem_(u, itemId) {
+  try {
+    const hit = secRow_('linkedId', itemId);
+    if (!hit) return;
+    const { o } = getRaw_(itemId), inc = tblOf_(itemId) === TBL.I, cfg = secCfg_(), closed = o.status === 'closed';
+    const lbl = (inc ? STC : ST)[o.status] || o.status;
+    const acts = rows_(SH.A).filter(r => r.id === itemId && r.type !== 'create' && r.type !== 'sec' && r.type !== 'line');
+    // ENV: ส่งการดำเนินการล่าสุด · 3P: ส่งเฉพาะสถานะและสรุปตอนปิด (บันทึกระหว่างทบทวนอาจมีข้อมูลบุคคล)
+    const last = closed ? (inc ? o.summary : o.verify) : (!inc && acts.length ? acts[acts.length - 1].text : '');
+    const status = closed ? cfg.done : o.status === 'open' ? cfg.open : cfg.doing;
+    const note = itemId + ' · ' + lbl + (last ? ' · ' + last : '');
+    if (secWrite_(hit.o, status, note, u.name || u.email)) secInboxSheet_().getRange(hit.row, SICOLS.indexOf('secStatus') + 1).setValue(status);
+  } catch (e) { console.warn('secSyncItem', e); }
+}
+function secTriage_(u, rid, b) {
+  const hit = secRow_('rid', String(rid || ''));
+  if (!hit) throw new Error('ไม่พบรายการ ' + rid);
+  if (hit.o.state === 'linked' || hit.o.state === 'dismissed') throw new Error('รายการนี้คัดแยกไปแล้ว');
+  const as = b.as, note = clip_(b.note, 500), f = b.f || {}, src = 'แจ้งโดย รปภ. ' + rid + (hit.o.staff ? ' (' + hit.o.staff + ')' : '');
+  let item = null;
+  if (as === 'incident') { need_(u, ['admin', 'rm', 'qm']); item = saveIncident_(u, Object.assign({}, f, { anon: true, eventDate: f.eventDate || hit.o.date, eventTime: f.eventTime || hit.o.time })); }
+  else if (as === 'env') { need_(u, ['admin', 'inspector', 'qm', 'rm']); item = saveFinding_(u, Object.assign({}, f, { team: 'รปภ. (SecureRound)', loc: f.loc || hit.o.place, date: f.date || hit.o.date })); }
+  else if (as === 'dismiss') { if (!note) throw new Error('กรุณาระบุเหตุผล/การดำเนินการ'); }
+  else throw new Error('เลือกการคัดแยกไม่ถูกต้อง');
+  const set = { state: item ? 'linked' : 'dismissed', linkedId: item ? item.id : '', action: as, by: u.name || u.email, at: now_(), note };
+  const s = secInboxSheet_();
+  Object.keys(set).forEach(k => s.getRange(hit.row, SICOLS.indexOf(k) + 1).setNumberFormat('@').setValue(cell_(set[k])));
+  if (item) { log_(item.id, u, 'sec', 'รับจาก ' + src + (hit.o.photos ? ' (มีรูปใน SecureRound)' : '') + (note ? ' · ' + note : '')); secSyncItem_(u, item.id); }
+  else if (secWrite_(hit.o, secCfg_().done, 'ปิดใน Risk Round · ' + note, u.name || u.email)) s.getRange(hit.row, SICOLS.indexOf('secStatus') + 1).setValue(secCfg_().done);
+  return { sec: secInbox_().find(r => r.rid === rid), item, kind: as };
+}
+/** รูปจาก SecureRound (ไฟล์ส่วนตัวใน Drive) → ส่งเป็น data URL เฉพาะผู้มีสิทธิ์ และเฉพาะรูปของรายการใน SecInbox */
+function secPhotos_(rid) {
+  const hit = secRow_('rid', String(rid || ''));
+  if (!hit) throw new Error('ไม่พบรายการ ' + rid);
+  return String(hit.o.photos || '').split(/\s+/).filter(Boolean).slice(0, 4).map(id => {
+    try { const bl = DriveApp.getFileById(id).getBlob(); if (bl.getBytes().length > MAX_PHOTO) return ''; return 'data:' + bl.getContentType() + ';base64,' + Utilities.base64Encode(bl.getBytes()); }
+    catch (e) { return ''; }
+  }).filter(Boolean);
+}
+/** ทดสอบการเชื่อมชีต SecureRound — รันจาก editor */
+function testSecLink() { const r = syncSecInbox_(true); return 'เชื่อมชีต SecureRound ได้ · เพิ่มใหม่ ' + r.added + ' · ใน SecInbox ทั้งหมด ' + secInbox_().length; }
+
 /* ---------------- Actions log ---------------- */
 function getActions_(u, id) {
   if (tblOf_(id) === TBL.I) { const { o } = getRaw_(id); if (!canSeeInc_(u, o)) throw new Error('ไม่มีสิทธิ์ดูรายการนี้'); }
@@ -817,10 +964,11 @@ function dailyDigest() {
   if (cfg.DIGEST_EMAIL) MailApp.sendEmail(cfg.DIGEST_EMAIL, 'สรุป Risk Round ' + t, text + (cfg.WEB_URL ? '\n\n' + cfg.WEB_URL : ''));
 }
 function installTriggers() {
-  ScriptApp.getProjectTriggers().filter(tr => ['dailyDigest', 'syncLineInboxJob'].indexOf(tr.getHandlerFunction()) >= 0).forEach(tr => ScriptApp.deleteTrigger(tr));
+  ScriptApp.getProjectTriggers().filter(tr => ['dailyDigest', 'syncLineInboxJob', 'syncSecInboxJob'].indexOf(tr.getHandlerFunction()) >= 0).forEach(tr => ScriptApp.deleteTrigger(tr));
   ScriptApp.newTrigger('dailyDigest').timeBased().everyDays(1).atHour(7).inTimezone(TZ).create();
   ScriptApp.newTrigger('syncLineInboxJob').timeBased().everyMinutes(15).create();
-  return 'ตั้งเวลาสรุปประจำวัน 07:00 และดึงรายงาน LINE ทุก 15 นาทีแล้ว';
+  ScriptApp.newTrigger('syncSecInboxJob').timeBased().everyMinutes(15).create();
+  return 'ตั้งเวลาสรุปประจำวัน 07:00 และดึงรายงาน LINE + รปภ. ทุก 15 นาทีแล้ว';
 }
 /** ทดสอบการเชื่อมชีต LINE — รันจาก editor */
 function testLineLink() { const r = syncLineInbox_(true); return 'เชื่อมชีต LINE ได้ · เพิ่มใหม่ ' + r.added + ' · ใน LineInbox ทั้งหมด ' + inbox_().length; }
