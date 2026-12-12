@@ -26,7 +26,7 @@
  *  ** ข้อมูลจาก LINE OA: เฉพาะ admin และ qm เท่านั้น **
  */
 
-const VERSION = 'v1.4.0';
+const VERSION = 'v1.4.1';
 const TZ = 'Asia/Bangkok';
 const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox', SI: 'SecInbox' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
@@ -105,6 +105,8 @@ function handle_(req) {
       case 'secSync': need_(u, SEC_ROLES); return ok_(Object.assign(syncSecInbox_(true), { sec: secInbox_() }));
       case 'secTriage': need_(u, SEC_ROLES); return ok_(secTriage_(u, req.rid, req.b || {}));
       case 'secPhotos': need_(u, SEC_ROLES); return ok_(secPhotos_(req.rid));
+      // รูป ENV (ไฟล์ส่วนตัวใน Drive) ส่งเป็น data URL หลังตรวจ token แล้ว
+      case 'photo': return ok_(findingPhoto_(req.id, req.which));
     }
     throw new Error('ไม่รู้จักคำสั่ง ' + a);
   } catch (err) {
@@ -352,7 +354,7 @@ function toClient_(o) {
     id: o.id, date: o.date, dept: o.dept, team: o.team, cat: o.cat, desc: o.desc, loc: o.loc,
     L: Number(o.L) || 1, S: Number(o.S) || 1, life: truthy_(o.life), owner: o.owner, cost: Number(o.cost) || 0,
     status: o.status || 'open', due: o.due, closed: o.closedDate || '', verify: o.verify || '', rep: truthy_(o.rep),
-    action: o.action || '', photo: o.photoUrl || '', photoAfter: o.photoAfterUrl || '', createdBy: o.createdBy, updatedAt: o.updatedAt
+    action: o.action || '', photo: photoId_(o.photoUrl) ? 1 : 0, photoAfter: photoId_(o.photoAfterUrl) ? 1 : 0, createdBy: o.createdBy, updatedAt: o.updatedAt
   };
 }
 function canWork_(u, o) {
@@ -932,8 +934,46 @@ function savePhoto_(dataUrl, name) {
   const m = String(dataUrl).match(/^data:(image\/[\w+.-]+);base64,(.+)$/);
   if (!m) return '';
   const file = photoFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], name + '.jpg'));
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1000';
+  // v1.4.1: ไม่แชร์แบบ "ทุกคนที่มีลิงก์" อีกต่อไป ไฟล์เป็นส่วนตัวของบัญชีที่ deploy · หน้าเว็บขอรูปผ่านคำสั่ง photo หลังตรวจ token
+  return file.getId();
+}
+/** ดึง file ID จากค่าที่เก็บในชีต (รองรับทั้ง ID ล้วน และลิงก์ thumbnail/แชร์แบบเดิม) */
+function photoId_(v) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  const m = v.match(/[?&]id=([\w-]{20,})/) || v.match(/\/d\/([\w-]{20,})/) || v.match(/^([\w-]{20,})$/);
+  return m ? m[1] : '';
+}
+/** รูปก่อน/หลังแก้ของรายการ ENV → data URL (เรียกได้เฉพาะผู้ที่ล็อกอินแล้ว และเฉพาะรูปที่ผูกกับรายการนั้น) */
+function findingPhoto_(id, which) {
+  id = String(id || '');
+  if (!id || tblOf_(id) !== TBL.F) throw new Error('รหัสรายการไม่ถูกต้อง');
+  const { o } = getRaw_(id);
+  const fid = photoId_(which === 'after' ? o.photoAfterUrl : o.photoUrl);
+  if (!fid) return '';
+  try {
+    const bl = DriveApp.getFileById(fid).getBlob(), b = bl.getBytes();
+    if (b.length > MAX_PHOTO) return '';
+    return 'data:' + bl.getContentType() + ';base64,' + Utilities.base64Encode(b);
+  } catch (e) { return ''; }
+}
+/**
+ * รันครั้งเดียวจาก editor หลังอัปเดตเป็น v1.4.1 — เปลี่ยนรูปเดิมในโฟลเดอร์รูป ENV ทุกไฟล์เป็น "ส่วนตัว"
+ * (เลิกแชร์แบบทุกคนที่มีลิงก์) รันซ้ำได้ ถ้าหมดเวลาให้รันอีกครั้งจนขึ้นว่าเหลือ 0
+ */
+function unsharePhotos() {
+  const t0 = Date.now(), it = photoFolder_().getFiles();
+  let done = 0, already = 0, failed = 0, left = 0;
+  while (it.hasNext()) {
+    const f = it.next();
+    if (Date.now() - t0 > 300000) { left++; continue; }
+    try {
+      if (f.getSharingAccess() === DriveApp.Access.PRIVATE) { already++; continue; }
+      f.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); done++;
+    } catch (e) { failed++; console.warn(f.getId(), e); }
+  }
+  const msg = 'เปลี่ยนเป็นส่วนตัว ' + done + ' ไฟล์ · เป็นส่วนตัวอยู่แล้ว ' + already + ' · ไม่สำเร็จ ' + failed + ' · ยังไม่ได้ตรวจ (รันซ้ำ) ' + left;
+  console.log(msg); return msg;
 }
 
 /* ---------------- Notify & digest ---------------- */

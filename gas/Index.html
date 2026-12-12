@@ -198,7 +198,7 @@ h2.sec{break-before:auto}
 {
 /* ถ้าวางไฟล์นี้บน GitHub Pages ให้ใส่ URL /exec ของ GAS ที่นี่ (เปิดผ่าน GAS โดยตรงเว้นว่างได้) */
 const GAS_URL='https://script.google.com/macros/s/AKfycbxJ8Qv8DFQByEjyva4Ueo_eHVcSsvnlspUMsRbWLyErBr8LackIjU_xbxsZK7y9itUPTw/exec';
-const VER='v1.4.0';
+const VER='v1.4.1';
 const TH_M=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const P=s=>{const a=s.split('-').map(Number);return new Date(a[0],a[1]-1,a[2])};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -739,7 +739,7 @@ function openDlg(id){
  if(x.kind==='inc')return openInc(x);
  const f=x,l=lvOf(f),w=canWork(f),ins=isInsp();
  const sel=(k,d)=>`<select data-rs="${k}" ${ins?'':'disabled'}>${[1,2,3,4,5].map(n=>`<option value="${n}"${f[k]===n?' selected':''}>${k}${n} ${d[n]}</option>`).join('')}</select>`;
- const p1=safeUrl(f.photo),p2=safeUrl(f.photoAfter);
+ const p1=!!f.photo,p2=!!f.photoAfter;
  let acts='';
  if(isOpen(f)&&w){
   const toClose=f.status==='verify';
@@ -750,10 +750,15 @@ function openDlg(id){
  showDlg(id,`<div style="display:flex;gap:12px;align-items:start">${badge(f)}<div style="flex:1"><h2 style="margin:0">${esc(f.desc)}</h2><div class="note">${esc(f.id)} · ENV · ${esc(f.dept)} · ${esc(f.cat)} · พบ ${fmt(f.date)} โดย ${esc(f.createdBy)}${lineOf(f.id)?' · ที่มา: LINE OA '+esc(lineOf(f.id).rid):''}${secOf(f.id)?' · ที่มา: รปภ. '+esc(secOf(f.id).rid):''}</div></div><button class="btn" id="dx" aria-label="ปิด">✕</button></div>
  <p><b>ความเสี่ยง${l.n}</b> (L${f.L}×S${f.S}${f.life?' · คุกคามชีวิต':''}) · กำหนด ${fmt(f.due)} · ${dueTxt(f)}<br>สถานะ: ${stl(f)} · ผู้รับผิดชอบ: ${esc(f.owner)}${f.loc?' · จุด: '+esc(f.loc):''}${f.cost>0?` · งบ ${baht(f.cost)} บาท`:''}${f.rep?' · <span class="chip rep">พบซ้ำ</span>':''}</p>
  ${f.action?`<p class="note">แก้ไขเบื้องต้น: ${esc(f.action)}</p>`:''}
- <div class="f2">${p1?`<div><span class="note">ก่อนแก้</span><img class="ph" src="${p1}" alt="รูปก่อนแก้" loading="lazy"></div>`:''}${p2?`<div><span class="note">หลังแก้</span><img class="ph" src="${p2}" alt="รูปหลังแก้" loading="lazy"></div>`:''}</div>
+ <div class="f2">${p1?`<div><span class="note">ก่อนแก้</span><div id="dpb"><p class="note">กำลังโหลดรูป…</p></div></div>`:''}${p2?`<div><span class="note">หลังแก้</span><div id="dpa"><p class="note">กำลังโหลดรูป…</p></div></div>`:''}</div>
  <div class="f2"><div><label>โอกาสเกิด</label>${sel('L',Ld)}</div><div><label>ความรุนแรง</label>${sel('S',Sd)}</div></div>
  ${f.verify?`<p><b>ผลตรวจยืนยัน</b> ${esc(f.verify)}</p>`:''}
  <div class="tl" id="dtl"><p class="note">กำลังโหลดประวัติ…</p></div>${acts}${has('admin')?'<div class="acts"><button class="btn" id="dedit">แก้ไขรายการ (admin)</button></div>':''}`);
+ if(p1)loadPh(f.id,'before','dpb','รูปก่อนแก้');if(p2)loadPh(f.id,'after','dpa','รูปหลังแก้');
+}
+/* รูป ENV เป็นไฟล์ส่วนตัวใน Drive — ขอผ่าน GAS หลังตรวจ token (v1.4.1) */
+function loadPh(id,which,box,alt){
+ api('photo',{id,which}).then(d=>{const el=document.getElementById(box);if(!el)return;el.innerHTML=/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(d||'')?`<img class="ph" src="${d}" alt="${alt}">`:'<p class="note">ไม่พบรูป</p>'},()=>{const el=document.getElementById(box);if(el)el.innerHTML='<p class="note">โหลดรูปไม่สำเร็จ</p>'});
 }
 function openInc(x){
  const l=lvOf(x),w=canWork(x),rm=isRm();
