@@ -26,7 +26,7 @@
  *  ** ข้อมูลจาก LINE OA: เฉพาะ admin และ qm เท่านั้น **
  */
 
-const VERSION = 'v1.4.1';
+const VERSION = 'v1.4.2';   // v1.4.2: ส่ง log OTP เข้า OTP Monitor
 const TZ = 'Asia/Bangkok';
 const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox', SI: 'SecInbox' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
@@ -288,7 +288,7 @@ function requestOtp_(email) {
   const hex = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^0-9a-f]/gi, '');
   const code = String(parseInt(hex.slice(0, 12), 16) % 1000000).padStart(6, '0');
   c.put('otp_' + email, code, 600); c.put('otpn_' + email, '0', 600);
-  MailApp.sendEmail({
+  otpSendEmail_({
     to: email, subject: 'รหัสเข้าระบบ Risk Round: ' + code,
     htmlBody: '<div style="font-family:sans-serif;font-size:16px">รหัสเข้าระบบ Risk Round รพ.ร้องกวาง<br><b style="font-size:28px;letter-spacing:4px">' + code + '</b><br>ใช้ได้ภายใน 10 นาที</div>'
   });
@@ -1012,3 +1012,33 @@ function installTriggers() {
 }
 /** ทดสอบการเชื่อมชีต LINE — รันจาก editor */
 function testLineLink() { const r = syncLineInbox_(true); return 'เชื่อมชีต LINE ได้ · เพิ่มใหม่ ' + r.added + ' · ใน LineInbox ทั้งหมด ' + inbox_().length; }
+
+/* ===== OTP Monitor v1 — บันทึกการส่ง OTP ลงชีต "OTP Monitor" (ชีตเปิดได้เฉพาะเจ้าของ) =====
+ * ใช้ otpSendEmail_(...) แทน MailApp.sendEmail(...) เฉพาะจุดที่ส่งรหัส OTP (อาร์กิวเมนต์เหมือนกันทุกอย่าง)
+ * ถ้าบันทึก log ไม่สำเร็จ OTP ยังส่งตามปกติ · หลังวางโค้ดครั้งแรก ให้รัน otpMonitorTest 1 ครั้งเพื่อกดอนุญาตสิทธิ์ */
+const OTP_MON = { sheetId: '1gNdu-DP1LwM6Kui4dQOPzCvQBOvHOSagKPGkVmsxLZw', app: 'RiskRound (ENV round)' };
+function otpSendEmail_(a, b, c, d) {
+  const to = (a && typeof a === 'object') ? a.to : a;
+  try {
+    if (d !== undefined) MailApp.sendEmail(a, b, c, d);
+    else if (b !== undefined) MailApp.sendEmail(a, b, c);
+    else MailApp.sendEmail(a);
+  } catch (e) { otpLog_(to, false); throw e; }
+  otpLog_(to, true);
+}
+function otpLog_(to, ok) {
+  try {
+    const s = String(to || ''), i = s.indexOf('@');
+    const masked = i < 1 ? '***' : s.slice(0, 1) + '***' + s.slice(i);
+    let remaining = '', sender = '';
+    try { remaining = MailApp.getRemainingDailyQuota(); } catch (e) {}
+    try { sender = Session.getEffectiveUser().getEmail(); } catch (e) {}
+    SpreadsheetApp.openById(OTP_MON.sheetId).getSheetByName('Log')
+      .appendRow([new Date(), OTP_MON.app, sender, masked, ok ? 'OK' : 'FAIL', remaining]);
+  } catch (e) { console.warn('OTP Monitor: บันทึก log ไม่สำเร็จ ' + e); }
+}
+/** รันจาก editor 1 ครั้ง: ขอสิทธิ์และตรวจว่าเข้าชีต OTP Monitor ได้ (ไม่เขียนข้อมูล) */
+function otpMonitorTest() {
+  const name = SpreadsheetApp.openById(OTP_MON.sheetId).getName();
+  Logger.log('เข้าชีต ' + name + ' ได้ · บัญชี ' + Session.getEffectiveUser().getEmail() + ' · โควตาเหลือ ' + MailApp.getRemainingDailyQuota());
+}
