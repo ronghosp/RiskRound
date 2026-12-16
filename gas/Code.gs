@@ -26,7 +26,8 @@
  *  ** ข้อมูลจาก LINE OA: เฉพาะ admin และ qm เท่านั้น **
  */
 
-const VERSION = 'v1.4.2';   // v1.4.2: ส่ง log OTP เข้า OTP Monitor
+const VERSION = 'v1.4.3';   // v1.4.3: รปภ. บันทึก "แก้ไขแล้ว" ใน SecureRound → งานที่รับเข้า Risk Round แล้วเลื่อนเป็นรอตรวจยืนยันอัตโนมัติ
+// v1.4.2: ส่ง log OTP เข้า OTP Monitor
 const TZ = 'Asia/Bangkok';
 const SH = { F: 'Findings', I: 'Incidents', A: 'Actions', U: 'Users', C: 'Config', L: 'Lists', K: 'Checklist', T: 'ClinTypes', LI: 'LineInbox', SI: 'SecInbox' };
 const FCOLS = ['id', 'createdAt', 'date', 'dept', 'team', 'cat', 'desc', 'loc', 'L', 'S', 'score', 'life',
@@ -812,7 +813,7 @@ function readSec_() {
       if (!inc) { const st = g(r, 'status'); if (!st || st === 'ปกติ') return; }
       const ts = g(r, 'ts'), tm = (ts.match(/\s(\d{1,2}):(\d{2})/) || []);
       const base = { rid, kind: inc ? 'incident' : 'patrol', sheet: name, date: g(r, 'shift_date') || ts.slice(0, 10), time: tm[1] ? tm[1].padStart(2, '0') + ':' + tm[2] : '',
-        staff: g(r, 'staff_name'), photos: g(r, 'photos').split(/[,\s]+/).filter(x => /^[\w-]{20,}$/.test(x)).join(' '), secStatus: g(r, 'follow_status') };
+        staff: g(r, 'staff_name'), fnote: g(r, 'follow_note'), fby: g(r, 'follow_by'), photos: g(r, 'photos').split(/[,\s]+/).filter(x => /^[\w-]{20,}$/.test(x)).join(' '), secStatus: g(r, 'follow_status') };
       if (inc) out.push(Object.assign(base, { place: g(r, 'location'), title: g(r, 'category') + (g(r, 'location') ? ' @ ' + g(r, 'location') : ''),
         desc: [g(r, 'detail'), g(r, 'action') ? 'การดำเนินการของ รปภ.: ' + g(r, 'action') : ''].filter(Boolean).join('\n'), sev: g(r, 'severity') }));
       else out.push(Object.assign(base, { place: g(r, 'cp_name'), title: 'จุดตรวจ ' + g(r, 'cp_name') + ' — ' + g(r, 'status'), desc: g(r, 'detail') || g(r, 'status'), sev: '' }));
@@ -829,12 +830,18 @@ function syncSecInbox_(force) {
   try {
     const done = secCfg_().done, reps = readSec_(), s = secInboxSheet_(), v = s.getDataRange().getDisplayValues();
     const have = {}; for (let i = 1; i < v.length; i++) have[v[i][0]] = i + 1;
-    const stCol = SICOLS.indexOf('secStatus'), stateCol = SICOLS.indexOf('state'), add = [];
+    const stCol = SICOLS.indexOf('secStatus'), stateCol = SICOLS.indexOf('state'), linkCol = SICOLS.indexOf('linkedId'), add = [], moved = [];
     reps.forEach(r => {
       const row = have[r.rid];
       if (row) {
-        if (v[row - 1][stCol] !== r.secStatus) s.getRange(row, stCol + 1).setNumberFormat('@').setValue(cell_(r.secStatus));
+        const prev = v[row - 1][stCol];
+        if (prev !== r.secStatus) s.getRange(row, stCol + 1).setNumberFormat('@').setValue(cell_(r.secStatus));
         if (v[row - 1][stateCol] === 'new' && r.secStatus === done) s.getRange(row, stateCol + 1).setValue('closed_sec');
+        // v1.4.3: รายการที่รับเข้า Risk Round แล้ว และ รปภ. เพิ่งบันทึกว่าแก้ไขแล้ว → เลื่อนงานเป็นรอตรวจยืนยัน (ไม่ปิดเอง)
+        else if (v[row - 1][stateCol] === 'linked' && r.secStatus === done && prev !== done && v[row - 1][linkCol]) {
+          const id = secToVerify_(v[row - 1][linkCol], r);
+          if (id) moved.push(id);
+        }
         return;
       }
       add.push(SICOLS.map(k => k === 'state' ? (r.secStatus === done ? 'closed_sec' : 'new') : k === 'importedAt' ? now_() : (r[k] || '')).map(cell_));
@@ -843,10 +850,28 @@ function syncSecInbox_(force) {
     cache.put('sec_synced', '1', 300);
     const n = add.filter(r => r[stateCol] === 'new').length;
     if (n) notify_('🛡️ มีรายการผิดปกติใหม่จาก รปภ. ' + n + ' เรื่อง รอคัดแยกใน Risk Round');
-    return { added: add.length };
+    if (moved.length) notify_('🛡️ รปภ. บันทึกว่าแก้ไขแล้ว ' + moved.length + ' เรื่อง เลื่อนเป็นรอตรวจยืนยัน: ' + moved.join(', '));
+    return { added: add.length, toVerify: moved.length };
   } finally { lock.releaseLock(); }
 }
 function syncSecInboxJob() { syncSecInbox_(true); }
+/** v1.4.3: รปภ. บันทึก "แก้ไขแล้ว" ใน SecureRound → งาน ENV/3P ที่ยังเปิดอยู่เลื่อนเป็นรอตรวจยืนยัน (ENV) / รอสรุปปิด (3P)
+ *  ไม่ปิดเรื่องเอง ทีมยังต้องตรวจยืนยันและปิดใน Risk Round · ไม่ส่งสถานะกลับ รปภ. (ฝั่ง รปภ. เป็น "แก้ไขแล้ว" อยู่แล้ว) */
+function secToVerify_(itemId, r) {
+  try {
+    const { row, o } = getRaw_(itemId);
+    if (o.status !== 'open' && o.status !== 'doing') return '';
+    const inc = tblOf_(itemId) === TBL.I;
+    o.status = 'verify'; o.updatedAt = now_();
+    writeRow_(o, row);
+    const own = /^Risk Round/.test(String(r.fby || ''));
+    const who = !own && r.fby ? ' โดย ' + clip_(r.fby, 60) : '';
+    // 3P: ไม่คัดลอกบันทึกของ รปภ. (อาจมีข้อมูลบุคคล) · ENV: แนบบันทึกสั้นๆ ให้ทีมใช้ตรวจยืนยัน
+    const fn = !own && !inc && r.fnote ? ' · ' + clip_(r.fnote, 400) : '';
+    log_(itemId, { name: 'SecureRound (รปภ.)' }, 'sec', 'รปภ. บันทึกว่าแก้ไขแล้ว (' + r.rid + ')' + who + fn + ' → สถานะ ' + (inc ? STC : ST).verify + ' (ตรวจยืนยันก่อนปิดเรื่อง)');
+    return itemId;
+  } catch (e) { console.warn('secToVerify', e); return ''; }
+}
 function secInbox_() {
   return rows_(SH.SI).map(r => ({ rid: r.rid, kind: r.kind, date: r.date, time: r.time, place: r.place, title: r.title, desc: r.desc, sev: r.sev, staff: r.staff,
     photos: String(r.photos || '').split(/\s+/).filter(Boolean).length, secStatus: r.secStatus, state: r.state || 'new',
@@ -881,7 +906,8 @@ function secSyncItem_(u, itemId) {
     const acts = rows_(SH.A).filter(r => r.id === itemId && r.type !== 'create' && r.type !== 'sec' && r.type !== 'line');
     // ENV: ส่งการดำเนินการล่าสุด · 3P: ส่งเฉพาะสถานะและสรุปตอนปิด (บันทึกระหว่างทบทวนอาจมีข้อมูลบุคคล)
     const last = closed ? (inc ? o.summary : o.verify) : (!inc && acts.length ? acts[acts.length - 1].text : '');
-    const status = closed ? cfg.done : o.status === 'open' ? cfg.open : cfg.doing;
+    // v1.4.3: รอตรวจยืนยันหลัง รปภ. แจ้งแก้ไขแล้ว → คง "แก้ไขแล้ว" ฝั่ง รปภ. ไว้ (ไม่ดึงกลับเข้ารายการติดตามของ รปภ.)
+    const status = closed || (o.status === 'verify' && hit.o.secStatus === cfg.done) ? cfg.done : o.status === 'open' ? cfg.open : cfg.doing;
     const note = itemId + ' · ' + lbl + (last ? ' · ' + last : '');
     if (secWrite_(hit.o, status, note, u.name || u.email)) secInboxSheet_().getRange(hit.row, SICOLS.indexOf('secStatus') + 1).setValue(status);
   } catch (e) { console.warn('secSyncItem', e); }
